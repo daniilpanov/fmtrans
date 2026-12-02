@@ -2,10 +2,6 @@
 
 #include "fmtrans/platform.hpp"
 
-#if !defined(_WIN32)
-#include <sys/stat.h>
-#endif
-
 #include <chrono>
 #include <cctype>
 #include <cstdlib>

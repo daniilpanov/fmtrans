@@ -20,7 +20,6 @@
 #include <cerrno>
 #include <cctype>
 #include <cstring>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <thread>
