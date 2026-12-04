@@ -241,9 +241,13 @@ bool Daemon::bind() {
     // Если что-то пошло не так при восстановлении связи, продолжаем с теми пирами, что есть.
   }
 
+  // The "listening on ..." line doubles as the startup-readiness marker for
+  // `fmtrans daemon start` (spawnDaemon waits for it on the child's stdout),
+  // so it must be printed only after the bind actually succeeded.
+  if (!server_.bind()) return false;
   std::cout << "listening on " << state_.config().host << ":"
             << state_.config().port << std::endl;
-  return server_.bind();
+  return true;
 }
 
 bool Daemon::serve() { return server_.serve(); }
