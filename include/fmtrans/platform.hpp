@@ -10,6 +10,16 @@
 #include <string>
 #include <system_error>
 
+// CMake sets this PUBLIC on the platform object target; fall back to the
+// compiler-provided _WIN32 for IDE builds outside CMake.
+#ifndef FMTRANS_PLATFORM_WIN
+#  if defined(_WIN32)
+#    define FMTRANS_PLATFORM_WIN 1
+#  else
+#    define FMTRANS_PLATFORM_WIN 0
+#  endif
+#endif
+
 #ifdef _WIN32
 using pid_t = int;
 #else
