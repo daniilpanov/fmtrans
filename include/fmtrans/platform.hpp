@@ -20,7 +20,14 @@
 #endif
 
 #ifdef _WIN32
+#  if defined(__MINGW32__)
+// MinGW already declares pid_t (typedef _pid_t) in its POSIX headers —
+// declaring our own here would be a conflicting typedef.
+#    include <sys/types.h>
+#  else
+// MSVC has no pid_t at all; the process API only passes PIDs around.
 using pid_t = int;
+#  endif
 #else
 #include <sys/types.h>
 #endif

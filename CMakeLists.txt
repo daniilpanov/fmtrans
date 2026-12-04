@@ -11,6 +11,9 @@ endif()
 
 if(MSVC)
   add_compile_options(/W4)
+  # getenv() and friends trigger C4996 "unsafe" warnings in every TU that
+  # reads the environment (core.cpp, main_cli.cpp); silence them globally.
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
@@ -23,7 +26,11 @@ find_package(Threads REQUIRED)
 # constant is absent (IDE builds without CMake).
 if(WIN32)
   add_library(fmtrans_platform-win OBJECT src/platform_win.cpp)
-  target_compile_definitions(fmtrans_platform-win PUBLIC FMTRANS_PLATFORM_WIN=1)
+  target_compile_definitions(fmtrans_platform-win
+    PUBLIC FMTRANS_PLATFORM_WIN=1
+    PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  # winsock: PUBLIC so fmtrans_core and every executable/test link it too.
+  target_link_libraries(fmtrans_platform-win PUBLIC ws2_32)
   set(FMTRANS_PLATFORM_TARGET fmtrans_platform-win)
 else()
   add_library(fmtrans_platform-unix OBJECT src/platform_unix.cpp)
