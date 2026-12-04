@@ -263,6 +263,9 @@ class PosixProcessManager final : public IProcessManager {
       // by the parent until the ready marker is seen.
       ::close(pipeFd[0]);
       ::setsid();
+      // The parent closes the stdout pipe right after the ready line; a
+      // later write would otherwise raise SIGPIPE and kill the daemon.
+      ::signal(SIGPIPE, SIG_IGN);
       const int devnull = ::open("/dev/null", O_RDWR);
       ::dup2(devnull, STDIN_FILENO);
       ::dup2(pipeFd[1], STDOUT_FILENO);
@@ -275,7 +278,8 @@ class PosixProcessManager final : public IProcessManager {
         argv.push_back(const_cast<char*>(arg.c_str()));
       }
       argv.push_back(nullptr);
-      ::execv(exe.c_str(), argv.data());
+      // execvp: fall back to PATH search when `exe` has no directory part.
+      ::execvp(exe.c_str(), argv.data());
       _exit(127);  // exec failed
     }
     ::close(pipeFd[1]);
