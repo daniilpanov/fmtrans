@@ -10,7 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 if(MSVC)
-  add_compile_options(/W4)
+  add_compile_options(/W4 /utf-8)
   # getenv() and friends trigger C4996 "unsafe" warnings in every TU that
   # reads the environment (core.cpp, main_cli.cpp); silence them globally.
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
