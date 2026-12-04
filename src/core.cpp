@@ -1,5 +1,6 @@
 #include "fmtrans/core.hpp"
 
+#include "fmtrans/file_manager.hpp"
 #include "fmtrans/platform.hpp"
 
 #include <chrono>

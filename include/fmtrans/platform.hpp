@@ -48,10 +48,4 @@ std::string socketErrorString(int err);
 bool processExists(pid_t pid);
 std::string processCmdline(pid_t pid);
 
-// ---------- File operations ----------
-
-bool fileExists(const std::string& path);
-bool createDirectories(const std::string& path);
-bool setFilePermissions(const std::string& path, int mode);
-
 }  // namespace fmtrans::platform
