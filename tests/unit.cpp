@@ -1,10 +1,8 @@
 #include "fmtrans/core.hpp"
 #include "fmtrans/net.hpp"
+#include "fmtrans/process_manager.hpp"
 #include "fmtrans/sha1.hpp"
-
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "fmtrans/socket_manager.hpp"
 
 #include <atomic>
 #include <iostream>
@@ -25,17 +23,7 @@ int failures = 0;
   } while (false)
 
 uint16_t freePort() {
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  address.sin_port = 0;
-  ::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-  socklen_t len = sizeof(address);
-  ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &len);
-  const auto port = ntohs(address.sin_port);
-  ::close(fd);
-  return port;
+  return platform::ProcessManagerFactory::getProcessManager().freePort();
 }
 
 void testSha1() {
@@ -94,20 +82,26 @@ void testHttpRoundtrip() {
 }
 
 void testWebSocketFrames() {
-  int pair[2];
-  CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+  auto& processes = platform::ProcessManagerFactory::getProcessManager();
+  auto& sockets = platform::SocketManagerFactory::getSocketManager();
+  platform::SocketHandle pair[2] = {platform::kInvalidSocket,
+                                    platform::kInvalidSocket};
+  CHECK(processes.createSocketPair(pair[0], pair[1]));
   net::ws::sendText(pair[0], "privet");
   const auto frame = net::ws::recvFrame(pair[1]);
   CHECK(frame.opcode == 0x1);
   CHECK(toString(frame.payload) == "privet");
   CHECK(!frame.close);
-  ::close(pair[0]);
-  ::close(pair[1]);
+  sockets.close(pair[0]);
+  sockets.close(pair[1]);
 }
 
 void testWebSocketBuffered() {
-  int pair[2];
-  CHECK(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+  auto& processes = platform::ProcessManagerFactory::getProcessManager();
+  auto& sockets = platform::SocketManagerFactory::getSocketManager();
+  platform::SocketHandle pair[2] = {platform::kInvalidSocket,
+                                    platform::kInvalidSocket};
+  CHECK(processes.createSocketPair(pair[0], pair[1]));
   net::ws::sendText(pair[0], "one");
   net::ws::sendText(pair[0], "two");
   Bytes buffer;
@@ -117,10 +111,10 @@ void testWebSocketBuffered() {
   const auto second = net::ws::recvFrame(pair[1], buffer);
   CHECK(second.opcode == 0x1 && toString(second.payload) == "two" &&
         !second.close);
-  ::close(pair[0]);
+  sockets.close(pair[0]);
   const auto closed = net::ws::recvFrame(pair[1], buffer);
   CHECK(closed.close);
-  ::close(pair[1]);
+  sockets.close(pair[1]);
 }
 
 void testPeerMasking() {
