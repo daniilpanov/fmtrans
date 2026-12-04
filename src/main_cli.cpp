@@ -3,6 +3,7 @@
 #include "fmtrans/daemon.hpp"
 #include "fmtrans/net.hpp"
 #include "fmtrans/platform.hpp"
+#include "fmtrans/process_manager.hpp"
 
 #if defined(_WIN32)
 #error "Windows port not yet implemented: main_cli.cpp uses POSIX process APIs"

@@ -1,14 +1,13 @@
 #pragma once
 
-// Cross-platform abstraction layer.
-// POSIX implementation: src/platform_unix.cpp
-// Windows implementation: src/platform_win.cpp (selected by CMake, see
-// FMTRANS_PLATFORM_WIN). The public header never includes OS headers.
+// Cross-platform abstraction layer: shared types and the platform constant.
+// The three interfaces live in their own headers:
+//   file_manager.hpp / socket_manager.hpp / process_manager.hpp
+// POSIX implementations: src/platform_unix.cpp
+// Windows implementations: src/platform_win.cpp (selected by CMake via
+// FMTRANS_PLATFORM_WIN). Public headers never include OS headers.
 
 #include <cstdint>
-#include <filesystem>
-#include <string>
-#include <system_error>
 
 // CMake sets this PUBLIC on the platform object target; fall back to the
 // compiler-provided _WIN32 for IDE builds outside CMake.
@@ -32,10 +31,5 @@ namespace fmtrans::platform {
 // (64-bit UINT_PTR on Win64) — hence intptr_t, never int.
 using SocketHandle = intptr_t;
 constexpr SocketHandle kInvalidSocket = -1;
-
-// ---------- Process operations ----------
-
-bool processExists(pid_t pid);
-std::string processCmdline(pid_t pid);
 
 }  // namespace fmtrans::platform

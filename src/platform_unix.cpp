@@ -1,18 +1,22 @@
 #include "fmtrans/platform.hpp"
 
 #include "fmtrans/file_manager.hpp"
+#include "fmtrans/process_manager.hpp"
 #include "fmtrans/socket_manager.hpp"
 
 #include <arpa/inet.h>
 #include <cerrno>
-#include <fcntl.h>
+#include <chrono>
 #include <csignal>
+#include <cstdlib>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -239,6 +243,148 @@ class PosixSocketManager final : public ISocketManager {
   }
 };
 
+class PosixProcessManager final : public IProcessManager {
+ public:
+  SpawnResult spawnDaemon(const std::string& exe,
+                          const std::vector<std::string>& args,
+                          const std::string& readyMarker,
+                          int readyTimeoutMs) override {
+    SpawnResult result;
+    int pipeFd[2];
+    if (::pipe(pipeFd) != 0) return result;
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+      ::close(pipeFd[0]);
+      ::close(pipeFd[1]);
+      return result;
+    }
+    if (pid == 0) {
+      // Child: own session, stdin/stderr to /dev/null, stdout captured
+      // by the parent until the ready marker is seen.
+      ::close(pipeFd[0]);
+      ::setsid();
+      const int devnull = ::open("/dev/null", O_RDWR);
+      ::dup2(devnull, STDIN_FILENO);
+      ::dup2(pipeFd[1], STDOUT_FILENO);
+      ::dup2(devnull, STDERR_FILENO);
+      ::close(devnull);
+      if (pipeFd[1] != STDOUT_FILENO) ::close(pipeFd[1]);
+      std::vector<char*> argv;
+      argv.push_back(const_cast<char*>(exe.c_str()));
+      for (const std::string& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+      }
+      argv.push_back(nullptr);
+      ::execv(exe.c_str(), argv.data());
+      _exit(127);  // exec failed
+    }
+    ::close(pipeFd[1]);
+    result.pid = pid;
+    if (readyMarker.empty()) {
+      // No readiness contract: the caller decides what to do next.
+      ::close(pipeFd[0]);
+      result.ready = true;
+      return result;
+    }
+    const auto deadline =
+        std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(readyTimeoutMs > 0 ? readyTimeoutMs : 5000);
+    while (true) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= deadline) break;
+      const int remaining = static_cast<int>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)
+              .count());
+      pollfd pfd{pipeFd[0], POLLIN, 0};
+      if (::poll(&pfd, 1, remaining) <= 0) break;  // timeout / error
+      char buffer[4096];
+      const ssize_t got = ::read(pipeFd[0], buffer, sizeof(buffer));
+      if (got <= 0) break;  // EOF: child exited before readiness
+      result.output.append(buffer, static_cast<size_t>(got));
+      if (result.output.find(readyMarker) != std::string::npos) {
+        result.ready = true;
+        break;
+      }
+    }
+    ::close(pipeFd[0]);
+    return result;
+  }
+
+  void stop(pid_t pid) override {
+    if (pid <= 0) return;
+    ::kill(pid, SIGTERM);
+    ::waitpid(pid, nullptr, 0);
+  }
+
+  bool processExists(pid_t pid) override {
+    if (pid <= 0) return false;
+    return ::kill(pid, 0) == 0;
+  }
+
+  std::string processCmdline(pid_t pid) override {
+    std::ifstream input("/proc/" + std::to_string(pid) + "/cmdline",
+                        std::ios::binary);
+    if (!input) return "";
+    return std::string((std::istreambuf_iterator<char>(input)),
+                       std::istreambuf_iterator<char>());
+  }
+
+  std::string siblingExecutable(const std::string& name) override {
+    char buffer[4096];
+    const ssize_t got = ::readlink("/proc/self/exe", buffer, sizeof(buffer));
+    if (got <= 0) return name;  // unknown location: fall back to PATH
+    const std::string self(buffer, static_cast<size_t>(got));
+    const size_t slash = self.rfind('/');
+    if (slash == std::string::npos) return name;
+    return self.substr(0, slash + 1) + name;
+  }
+
+  bool setEnv(const std::string& key, const std::string& value) override {
+    return ::setenv(key.c_str(), value.c_str(), 1) == 0;
+  }
+
+  std::string getEnv(const std::string& key) override {
+    const char* value = ::getenv(key.c_str());
+    return value ? std::string(value) : std::string();
+  }
+
+  std::string makeTempDir() override {
+    const char* tmp = ::getenv("TMPDIR");
+    const std::string base = (tmp && *tmp) ? std::string(tmp) : "/tmp";
+    std::string pattern = base + "/fmtrans-XXXXXX";
+    if (::mkdtemp(pattern.data()) == nullptr) return "";
+    return pattern;
+  }
+
+  uint16_t freePort() override {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    uint16_t port = 0;
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) ==
+        0) {
+      socklen_t len = sizeof(address);
+      if (::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &len) == 0) {
+        port = ntohs(address.sin_port);
+      }
+    }
+    ::close(fd);
+    return port;
+  }
+
+  bool createSocketPair(SocketHandle& first,
+                        SocketHandle& second) override {
+    int pair[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return false;
+    first = pair[0];
+    second = pair[1];
+    return true;
+  }
+};
+
 }  // namespace
 
 template <>
@@ -250,6 +396,12 @@ IFileManager& FileManagerFactory::getFileManagerImpl<false>() {
 template <>
 ISocketManager& SocketManagerFactory::getSocketManagerImpl<false>() {
   static PosixSocketManager instance;
+  return instance;
+}
+
+template <>
+IProcessManager& ProcessManagerFactory::getProcessManagerImpl<false>() {
+  static PosixProcessManager instance;
   return instance;
 }
 
@@ -266,16 +418,11 @@ bool setFilePermissions(const std::string& path, int mode) {
 }
 
 bool processExists(pid_t pid) {
-  if (pid <= 0) return false;
-  return ::kill(pid, 0) == 0;
+  return ProcessManagerFactory::getProcessManager().processExists(pid);
 }
 
 std::string processCmdline(pid_t pid) {
-  std::ifstream input("/proc/" + std::to_string(pid) + "/cmdline",
-                      std::ios::binary);
-  if (!input) return "";
-  return std::string((std::istreambuf_iterator<char>(input)),
-                     std::istreambuf_iterator<char>());
+  return ProcessManagerFactory::getProcessManager().processCmdline(pid);
 }
 
 }  // namespace fmtrans::platform
