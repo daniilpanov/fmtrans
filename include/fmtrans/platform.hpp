@@ -1,9 +1,9 @@
 #pragma once
 
 // Cross-platform abstraction layer.
-// Linux/POSIX implementation lives in src/platform.cpp.
-// Windows: trivial stubs are inlined below; a full Windows port requires
-// Winsock, CreateProcess, and native Win32 file APIs (see PLAN.md §11, item 3).
+// POSIX implementation: src/platform_unix.cpp
+// Windows implementation: src/platform_win.cpp (selected by CMake).
+// The public header never includes OS headers.
 
 #include <cstdint>
 #include <filesystem>
@@ -11,8 +11,6 @@
 #include <system_error>
 
 #ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
 using pid_t = int;
 #else
 #include <sys/types.h>
@@ -20,7 +18,8 @@ using pid_t = int;
 
 namespace fmtrans::platform {
 
-// Socket type. On POSIX this is an int fd; on Windows a SOCKET handle.
+// Socket type. On POSIX this is an int fd; on Windows a SOCKET handle
+// (64-bit UINT_PTR on Win64) — hence intptr_t, never int.
 using SocketHandle = intptr_t;
 constexpr SocketHandle kInvalidSocket = -1;
 
@@ -44,43 +43,3 @@ std::string processCmdline(pid_t pid);
 bool setFilePermissions(const std::string& path, int mode);
 
 }  // namespace fmtrans::platform
-
-#ifdef _WIN32
-
-// Windows stub implementations (minimal; not a functional port).
-namespace fmtrans::platform {
-
-inline int lastSocketError() { return WSAGetLastError(); }
-inline int wouldBlockError() { return WSAEWOULDBLOCK; }
-inline SocketHandle createSocket() { return kInvalidSocket; }
-inline bool closeSocket(SocketHandle) { return false; }
-inline bool setSocketTimeouts(SocketHandle, int) { return false; }
-inline bool setSocketNonBlocking(SocketHandle, bool) { return false; }
-inline std::string socketErrorString(int err) {
-  return "socket error " + std::to_string(err);
-}
-inline bool processExists(pid_t) { return false; }
-inline std::string processCmdline(pid_t) { return ""; }
-inline bool setFilePermissions(const std::string&, int) { return false; }
-
-}  // namespace fmtrans::platform
-
-#else
-
-// Declarations for the POSIX implementation in src/platform.cpp.
-namespace fmtrans::platform {
-
-int lastSocketError();
-int wouldBlockError();
-SocketHandle createSocket();
-bool closeSocket(SocketHandle fd);
-bool setSocketTimeouts(SocketHandle fd, int timeoutMs);
-bool setSocketNonBlocking(SocketHandle fd, bool nonBlocking);
-std::string socketErrorString(int err);
-bool processExists(pid_t pid);
-std::string processCmdline(pid_t pid);
-bool setFilePermissions(const std::string& path, int mode);
-
-}  // namespace fmtrans::platform
-
-#endif

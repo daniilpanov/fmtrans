@@ -45,7 +45,7 @@ std::string trim(const std::string& value) {
   return value.substr(begin, end - begin);
 }
 
-void sendFrame(int fd, int opcode, const Bytes& payload) {
+void sendFrame(platform::SocketHandle fd, int opcode, const Bytes& payload) {
   Bytes frame;
   frame.push_back(static_cast<std::uint8_t>(0x80 | opcode));  // FIN + opcode
   const size_t len = payload.size();
@@ -63,7 +63,8 @@ void sendFrame(int fd, int opcode, const Bytes& payload) {
     }
   }
   frame.insert(frame.end(), payload.begin(), payload.end());
-  ::send(fd, reinterpret_cast<const char*>(frame.data()), frame.size(), MSG_NOSIGNAL);
+  ::send(static_cast<int>(fd), reinterpret_cast<const char*>(frame.data()),
+         frame.size(), MSG_NOSIGNAL);
 }
 
 }  // namespace
@@ -114,35 +115,39 @@ std::map<std::string, std::string> parseQuery(const std::string& raw) {
 
 Socket::~Socket() { close(); }
 
-Socket::Socket(Socket&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
+Socket::Socket(Socket&& other) noexcept : fd_(other.fd_) {
+  other.fd_ = platform::kInvalidSocket;
+}
 
 Socket& Socket::operator=(Socket&& other) noexcept {
   if (this != &other) {
     close();
     fd_ = other.fd_;
-    other.fd_ = -1;
+    other.fd_ = platform::kInvalidSocket;
   }
   return *this;
 }
 
 void Socket::close() {
-  if (fd_ >= 0) {
-    ::close(fd_);
-    fd_ = -1;
+  if (fd_ != platform::kInvalidSocket) {
+    ::close(static_cast<int>(fd_));
+    fd_ = platform::kInvalidSocket;
   }
 }
 
-int Socket::release() {
-  const int fd = fd_;
-  fd_ = -1;
+platform::SocketHandle Socket::release() {
+  const platform::SocketHandle fd = fd_;
+  fd_ = platform::kInvalidSocket;
   return fd;
 }
 
 bool Socket::setTimeouts(int timeoutMs) {
-  if (fd_ < 0) return false;
+  if (fd_ == platform::kInvalidSocket) return false;
   timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
-  return ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0 &&
-         ::setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0;
+  return ::setsockopt(static_cast<int>(fd_), SOL_SOCKET, SO_RCVTIMEO, &tv,
+                      sizeof(tv)) == 0 &&
+         ::setsockopt(static_cast<int>(fd_), SOL_SOCKET, SO_SNDTIMEO, &tv,
+                      sizeof(tv)) == 0;
 }
 
 bool Socket::connectTo(const std::string& host, uint16_t port, int timeoutMs) {
@@ -188,7 +193,8 @@ bool Socket::sendAll(const Bytes& data) {
   size_t done = 0;
   while (done < data.size()) {
     const ssize_t sent =
-        ::send(fd_, reinterpret_cast<const char*>(data.data()) + done,
+        ::send(static_cast<int>(fd_),
+               reinterpret_cast<const char*>(data.data()) + done,
                data.size() - done, MSG_NOSIGNAL);
     if (sent > 0) {
       done += static_cast<size_t>(sent);
@@ -203,8 +209,9 @@ bool Socket::sendAll(const std::string& data) { return sendAll(toBytes(data)); }
 
 bool Socket::recvSome(Bytes& out, size_t maxBytes) {
   std::vector<std::uint8_t> buffer(std::min(maxBytes, static_cast<size_t>(65536)));
-  const ssize_t got = ::recv(fd_, reinterpret_cast<char*>(buffer.data()), buffer.size(),
-                             MSG_NOSIGNAL);
+  const ssize_t got =
+      ::recv(static_cast<int>(fd_), reinterpret_cast<char*>(buffer.data()),
+             buffer.size(), MSG_NOSIGNAL);
   if (got > 0) {
     out.insert(out.end(), buffer.begin(), buffer.begin() + got);
     return true;
@@ -634,7 +641,7 @@ bool HttpServer::bind() {
   ::freeaddrinfo(result);
   if (!bound) return false;
   timeval tv{0, 200000};
-  ::setsockopt(listenFd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  ::setsockopt(static_cast<int>(listenFd_), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
   return true;
 }
 
@@ -644,7 +651,9 @@ bool HttpServer::serve() {
   while (!stop_.load()) {
     sockaddr_in peer{};
     socklen_t peerLen = sizeof(peer);
-    const int fd = ::accept(listenFd_, reinterpret_cast<sockaddr*>(&peer), &peerLen);
+    const int fd =
+        ::accept(static_cast<int>(listenFd_), reinterpret_cast<sockaddr*>(&peer),
+                 &peerLen);
     if (fd < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
       break;
@@ -688,9 +697,9 @@ bool HttpServer::serve() {
   // thread that accept()s on it: another thread closing it mid-accept is an
   // fd-reuse race. stop() only raises the flag; the 200 ms accept timeout
   // makes the loop notice it promptly.
-  if (listenFd_ >= 0) {
-    ::close(listenFd_);
-    listenFd_ = -1;
+  if (listenFd_ != platform::kInvalidSocket) {
+    ::close(static_cast<int>(listenFd_));
+    listenFd_ = platform::kInvalidSocket;
   }
   return true;
 }
@@ -710,14 +719,18 @@ std::string acceptKey(const std::string& clientKey) {
   return base64Encode(sha1Raw(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
 }
 
-void sendText(int fd, const std::string& text) { sendFrame(fd, 0x1, toBytes(text)); }
+void sendText(platform::SocketHandle fd, const std::string& text) {
+  sendFrame(fd, 0x1, toBytes(text));
+}
+
 
 namespace {
 
-bool recvInto(int fd, Bytes& buffer) {
+bool recvInto(platform::SocketHandle fd, Bytes& buffer) {
   std::vector<std::uint8_t> chunk(65536);
-  const ssize_t got = ::recv(fd, reinterpret_cast<char*>(chunk.data()), chunk.size(),
-                             MSG_NOSIGNAL);
+  const ssize_t got =
+      ::recv(static_cast<int>(fd), reinterpret_cast<char*>(chunk.data()),
+             chunk.size(), MSG_NOSIGNAL);
   if (got > 0) {
     buffer.insert(buffer.end(), chunk.begin(), chunk.begin() + got);
     return true;
@@ -728,7 +741,7 @@ bool recvInto(int fd, Bytes& buffer) {
 
 }  // namespace
 
-Frame recvFrame(int fd, Bytes& buffer) {
+Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
   while (true) {
     if (buffer.size() < 2) {
       if (!recvInto(fd, buffer)) {
@@ -806,7 +819,7 @@ Frame recvFrame(int fd, Bytes& buffer) {
   }
 }
 
-Frame recvFrame(int fd) {
+Frame recvFrame(platform::SocketHandle fd) {
   Bytes buffer;
   return recvFrame(fd, buffer);
 }

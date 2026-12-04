@@ -295,26 +295,26 @@ void NodeState::setCallbackInProgress(bool v) {
   callbackInProgress_.store(v);
 }
 
-void NodeState::subscribe(int fd) {
+void NodeState::subscribe(platform::SocketHandle fd) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   subscribers_.push_back(fd);
 }
 
-void NodeState::unsubscribe(int fd) {
+void NodeState::unsubscribe(platform::SocketHandle fd) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   subscribers_.erase(std::remove(subscribers_.begin(), subscribers_.end(), fd),
                      subscribers_.end());
 }
 
 void NodeState::broadcast(const json& event) {
-  std::vector<int> targets;
+  std::vector<platform::SocketHandle> targets;
   {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     targets = subscribers_;
   }
   const std::string payload = event.dump();
-  for (int fd : targets) {
-    if (::fcntl(fd, F_GETFD) == -1) continue;
+  for (platform::SocketHandle fd : targets) {
+    if (::fcntl(static_cast<int>(fd), F_GETFD) == -1) continue;
     net::ws::sendText(fd, payload);
   }
 }
