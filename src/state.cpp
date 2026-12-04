@@ -9,11 +9,6 @@
 #include <fstream>
 #include <sstream>
 
-#if !defined(_WIN32)
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-
 namespace fmtrans {
 namespace fs = std::filesystem;
 
@@ -266,8 +261,9 @@ void NodeState::broadcast(const json& event) {
   }
   const std::string payload = event.dump();
   for (platform::SocketHandle fd : targets) {
-    if (::fcntl(static_cast<int>(fd), F_GETFD) == -1) continue;
-    net::ws::sendText(fd, payload);
+    // A failed send means the peer is gone: drop the subscriber instead of
+    // probing the descriptor with fcntl (not portable to Windows).
+    if (!net::ws::sendText(fd, payload)) unsubscribe(fd);
   }
 }
 

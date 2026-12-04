@@ -33,16 +33,6 @@ namespace fmtrans::platform {
 using SocketHandle = intptr_t;
 constexpr SocketHandle kInvalidSocket = -1;
 
-// ---------- Socket operations ----------
-
-int lastSocketError();
-int wouldBlockError();
-SocketHandle createSocket();
-bool closeSocket(SocketHandle fd);
-bool setSocketTimeouts(SocketHandle fd, int timeoutMs);
-bool setSocketNonBlocking(SocketHandle fd, bool nonBlocking);
-std::string socketErrorString(int err);
-
 // ---------- Process operations ----------
 
 bool processExists(pid_t pid);

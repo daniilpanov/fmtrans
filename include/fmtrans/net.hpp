@@ -131,8 +131,8 @@ namespace ws {
 
 std::string acceptKey(const std::string& clientKey);
 
-void sendText(platform::SocketHandle fd, const std::string& text);
-void sendPing(platform::SocketHandle fd);
+bool sendText(platform::SocketHandle fd, const std::string& text);
+bool sendPing(platform::SocketHandle fd);
 
 struct Frame {
   int opcode = -1;
