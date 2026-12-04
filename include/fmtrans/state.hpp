@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fmtrans/core.hpp"
+#include "fmtrans/platform.hpp"
 
 namespace fmtrans {
 
@@ -38,8 +39,8 @@ class NodeState {
                       ByteWriter writer) const;
   void writeFile(const std::string& relative, ByteReader reader);
 
-  void subscribe(int fd);
-  void unsubscribe(int fd);
+  void subscribe(platform::SocketHandle fd);
+  void unsubscribe(platform::SocketHandle fd);
   void broadcast(const json& event);
 
   // Resolves a relative path to an absolute path inside root (safety-checked).
@@ -59,7 +60,7 @@ class NodeState {
   std::vector<Message> messages_;
   uint64_t nextSeq_ = 1;
   mutable std::recursive_mutex mutex_;
-  std::vector<int> subscribers_;
+  std::vector<platform::SocketHandle> subscribers_;
 };
 
 }  // namespace fmtrans
