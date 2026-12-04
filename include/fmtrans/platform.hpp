@@ -10,6 +10,8 @@
 #include <string>
 #include <system_error>
 
+#include "fmtrans/bytes.hpp"
+
 #ifdef _WIN32
 using pid_t = int;
 #else
@@ -40,6 +42,16 @@ std::string processCmdline(pid_t pid);
 
 // ---------- File operations ----------
 
+// Errors are returned as a short description ("", "not a file", "cannot open
+// file", ...) so callers can add their own context (e.g. the user-facing
+// relative path).
+// On Windows permission bits are not applicable: no-op, returns true.
 bool setFilePermissions(const std::string& path, int mode);
+
+// Streams the file at `path` through `writer`. Returns an empty string on
+// success, otherwise a short error description.
+std::string readFileStream(const std::string& path, const ByteWriter& writer);
+// Streams `reader` into `path`, creating parent directories as needed.
+std::string writeFile(const std::string& path, const ByteReader& reader);
 
 }  // namespace fmtrans::platform

@@ -236,59 +236,16 @@ Bytes NodeState::readFile(const std::string& relative) const {
 
 void NodeState::readFileStream(const std::string& relative,
                                ByteWriter writer) const {
-#if defined(_WIN32)
-  throw Error("file streaming not implemented on Windows");
-#else
   const fs::path target = resolve(relative);
-  if (!fs::exists(target) || !fs::is_regular_file(target)) {
-    throw Error("not a file: " + relative);
-  }
-  const int fd = ::open(target.c_str(), O_RDONLY);
-  if (fd < 0) throw Error("cannot open file: " + relative);
-  Bytes chunk;
-  chunk.resize(65536);
-  while (true) {
-    chunk.resize(65536);
-    const ssize_t got = ::read(fd, chunk.data(), 65536);
-    if (got < 0) {
-      ::close(fd);
-      throw Error("read error: " + relative);
-    }
-    if (got == 0) break;
-    chunk.resize(static_cast<size_t>(got));
-    if (!writer(chunk)) {
-      ::close(fd);
-      throw Error("stream write failed: " + relative);
-    }
-  }
-  ::close(fd);
-#endif
+  const std::string error = platform::readFileStream(target.string(), writer);
+  if (!error.empty()) throw Error(error + ": " + relative);
 }
 
 void NodeState::writeFile(const std::string& relative,
                           ByteReader reader) {
-#if defined(_WIN32)
-  throw Error("file streaming not implemented on Windows");
-#else
   const fs::path target = resolve(relative);
-  fs::create_directories(target.parent_path());
-  const int fd = ::open(target.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  if (fd < 0) throw Error("cannot open file: " + relative);
-  Bytes chunk;
-  chunk.resize(65536);
-  while (true) {
-    chunk.clear();
-    const size_t got = reader(chunk, 65536);
-    if (got == 0) break;
-    chunk.resize(got);
-    ssize_t written = ::write(fd, chunk.data(), chunk.size());
-    if (written < 0 || static_cast<size_t>(written) < chunk.size()) {
-      ::close(fd);
-      throw Error("write failed: " + relative);
-    }
-  }
-  ::close(fd);
-#endif
+  const std::string error = platform::writeFile(target.string(), reader);
+  if (!error.empty()) throw Error(error + ": " + relative);
 }
 
 void NodeState::setCallbackInProgress(bool v) {
