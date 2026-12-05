@@ -1,9 +1,5 @@
 #include "fmtrans/daemon.hpp"
 
-#if !defined(_WIN32)
-#include <unistd.h>
-#endif
-
 #include <algorithm>
 #include <iostream>
 #include <iterator>
@@ -44,7 +40,9 @@ Daemon::Daemon(LocalConfig config)
               [this](const net::HttpRequest& request, net::Socket& socket) {
         return handle(request, socket);
       },
-              [this](int fd, const net::HttpRequest& request) { handleWs(fd, request); },
+              [this](platform::SocketHandle fd, const net::HttpRequest& request) {
+                handleWs(fd, request);
+              },
               config.host) {}
 
 net::HttpResponse Daemon::error(int status, const std::string& message) const {
@@ -151,7 +149,7 @@ net::HttpResponse Daemon::handle(const net::HttpRequest& request,
   }
 }
 
-void Daemon::handleWs(int fd, const net::HttpRequest& request) {
+void Daemon::handleWs(platform::SocketHandle fd, const net::HttpRequest& request) {
   net::Socket socket(fd);
   const std::string key = request.header("sec-websocket-key");
   if (key.empty()) return;

@@ -7,53 +7,25 @@
 #include <string>
 #include <vector>
 
-namespace fmtrans {
-
-// The single payload type used on the wire and for file content.
-using Bytes = std::vector<std::uint8_t>;
-
-inline Bytes toBytes(const std::string& text) {
-  return Bytes(text.begin(), text.end());
-}
-
-// Only for text payloads (JSON, HTTP headers); never for binary file data.
-inline std::string toString(const Bytes& bytes) {
-  return std::string(bytes.begin(), bytes.end());
-}
-
-// Streaming source: fills `out` with up to `maxBytes`, returns bytes read (0 = EOF).
-using ByteReader = std::function<size_t(Bytes& out, size_t maxBytes)>;
-
-// Streaming sink: writes `data`, returns false on error.
-using ByteWriter = std::function<bool(const Bytes& data)>;
-
-// Streaming producer for a response: fills `chunk` with the next block of data
-// and returns true, or returns false when the stream is exhausted/failed.
-using BodyProducer = std::function<bool(Bytes& chunk)>;
-
-namespace fs_byte_reader {
-// Reads from a std::istream (binary).
-ByteReader fromStream(std::istream& input);
-}  // namespace fs_byte_reader
-
-}  // namespace fmtrans
+#include "fmtrans/bytes.hpp"
+#include "fmtrans/platform.hpp"
 
 namespace fmtrans::net {
 
 class Socket {
  public:
   Socket() = default;
-  explicit Socket(int fd) : fd_(fd) {}
+  explicit Socket(platform::SocketHandle fd) : fd_(fd) {}
   ~Socket();
   Socket(const Socket&) = delete;
   Socket& operator=(const Socket&) = delete;
   Socket(Socket&& other) noexcept;
   Socket& operator=(Socket&& other) noexcept;
 
-  int get() const { return fd_; }
-  bool valid() const { return fd_ >= 0; }
+  platform::SocketHandle get() const { return fd_; }
+  bool valid() const { return fd_ != platform::kInvalidSocket; }
   void close();
-  int release();
+  platform::SocketHandle release();
   bool connectTo(const std::string& host, uint16_t port, int timeoutMs);
   bool setTimeouts(int timeoutMs);
   bool sendAll(const Bytes& data);
@@ -61,7 +33,7 @@ class Socket {
   bool recvSome(Bytes& out, size_t maxBytes = 65536);
 
  private:
-  int fd_ = -1;
+  platform::SocketHandle fd_ = platform::kInvalidSocket;
 };
 
 struct HttpRequest {
@@ -132,7 +104,8 @@ class HttpClient {
 class HttpServer {
  public:
   using Handler = std::function<HttpResponse(const HttpRequest&, Socket&)>;
-  using WsHandler = std::function<void(int fd, const HttpRequest&)>;
+  using WsHandler =
+      std::function<void(platform::SocketHandle fd, const HttpRequest&)>;
 
   HttpServer(uint16_t port, Handler handler, WsHandler wsHandler = {},
              std::string host = "0.0.0.0");
@@ -150,7 +123,7 @@ class HttpServer {
   std::string host_;
   Handler handler_;
   WsHandler wsHandler_;
-  int listenFd_ = -1;
+  platform::SocketHandle listenFd_ = platform::kInvalidSocket;
   bool stop_ = false;
 };
 
@@ -158,8 +131,8 @@ namespace ws {
 
 std::string acceptKey(const std::string& clientKey);
 
-void sendText(int fd, const std::string& text);
-void sendPing(int fd);
+bool sendText(platform::SocketHandle fd, const std::string& text);
+bool sendPing(platform::SocketHandle fd);
 
 struct Frame {
   int opcode = -1;
@@ -168,8 +141,8 @@ struct Frame {
 };
 
 // Reads one frame. The buffer keeps bytes that belong to the next frame.
-Frame recvFrame(int fd, Bytes& buffer);
-Frame recvFrame(int fd);
+Frame recvFrame(platform::SocketHandle fd, Bytes& buffer);
+Frame recvFrame(platform::SocketHandle fd);
 
 }  // namespace ws
 

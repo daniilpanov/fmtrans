@@ -3,23 +3,10 @@
 #include "fmtrans/sha1.hpp"
 
 #include "fmtrans/platform.hpp"
-
-#if defined(_WIN32)
-#error "Windows port not yet implemented: net.cpp uses POSIX sockets"
-#else
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
+#include "fmtrans/socket_manager.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cctype>
-#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -65,7 +52,7 @@ std::string trim(const std::string& value) {
   return value.substr(begin, end - begin);
 }
 
-void sendFrame(int fd, int opcode, const Bytes& payload) {
+bool sendFrame(platform::SocketHandle fd, int opcode, const Bytes& payload) {
   Bytes frame;
   frame.push_back(static_cast<std::uint8_t>(0x80 | opcode));  // FIN + opcode
   const size_t len = payload.size();
@@ -83,7 +70,7 @@ void sendFrame(int fd, int opcode, const Bytes& payload) {
     }
   }
   frame.insert(frame.end(), payload.begin(), payload.end());
-  ::send(fd, reinterpret_cast<const char*>(frame.data()), frame.size(), MSG_NOSIGNAL);
+  return platform::SocketManagerFactory::getSocketManager().sendAll(fd, frame);
 }
 
 }  // namespace
@@ -134,102 +121,53 @@ std::map<std::string, std::string> parseQuery(const std::string& raw) {
 
 Socket::~Socket() { close(); }
 
-Socket::Socket(Socket&& other) noexcept : fd_(other.fd_) { other.fd_ = -1; }
+Socket::Socket(Socket&& other) noexcept : fd_(other.fd_) {
+  other.fd_ = platform::kInvalidSocket;
+}
 
 Socket& Socket::operator=(Socket&& other) noexcept {
   if (this != &other) {
     close();
     fd_ = other.fd_;
-    other.fd_ = -1;
+    other.fd_ = platform::kInvalidSocket;
   }
   return *this;
 }
 
 void Socket::close() {
-  if (fd_ >= 0) {
-    ::close(fd_);
-    fd_ = -1;
+  if (fd_ != platform::kInvalidSocket) {
+    platform::SocketManagerFactory::getSocketManager().close(fd_);
+    fd_ = platform::kInvalidSocket;
   }
 }
 
-int Socket::release() {
-  const int fd = fd_;
-  fd_ = -1;
+platform::SocketHandle Socket::release() {
+  const platform::SocketHandle fd = fd_;
+  fd_ = platform::kInvalidSocket;
   return fd;
 }
 
 bool Socket::setTimeouts(int timeoutMs) {
-  if (fd_ < 0) return false;
-  timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
-  return ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0 &&
-         ::setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0;
+  if (fd_ == platform::kInvalidSocket) return false;
+  return platform::SocketManagerFactory::getSocketManager().setTimeouts(fd_, timeoutMs);
 }
 
 bool Socket::connectTo(const std::string& host, uint16_t port, int timeoutMs) {
-  addrinfo hints{};
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-  addrinfo* result = nullptr;
-  const std::string portStr = std::to_string(port);
-  if (::getaddrinfo(host.c_str(), portStr.c_str(), &hints, &result) != 0) return false;
-
-  bool connected = false;
-  for (addrinfo* it = result; it != nullptr; it = it->ai_next) {
-    const int fd = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-    if (fd < 0) continue;
-    const int flags = ::fcntl(fd, F_GETFL, 0);
-    ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    const int rc = ::connect(fd, it->ai_addr, it->ai_addrlen);
-    if (rc == 0) {
-      connected = true;
-    } else if (errno == EINPROGRESS) {
-      pollfd pfd{fd, POLLOUT, 0};
-      const int ready = ::poll(&pfd, 1, timeoutMs);
-      if (ready > 0) {
-        int error = 0;
-        socklen_t len = sizeof(error);
-        ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len);
-        connected = error == 0;
-      }
-    }
-    if (connected) {
-      ::fcntl(fd, F_SETFL, flags);
-      fd_ = fd;
-      setTimeouts(timeoutMs);
-      break;
-    }
-    ::close(fd);
-  }
-  ::freeaddrinfo(result);
-  return connected;
+  fd_ = platform::SocketManagerFactory::getSocketManager().connectTo(host, port,
+                                                           timeoutMs);
+  return fd_ != platform::kInvalidSocket;
 }
 
 bool Socket::sendAll(const Bytes& data) {
-  size_t done = 0;
-  while (done < data.size()) {
-    const ssize_t sent =
-        ::send(fd_, reinterpret_cast<const char*>(data.data()) + done,
-               data.size() - done, MSG_NOSIGNAL);
-    if (sent > 0) {
-      done += static_cast<size_t>(sent);
-    } else if (sent == 0 || errno != EINTR) {
-      return false;
-    }
-  }
-  return true;
+  if (fd_ == platform::kInvalidSocket) return false;
+  return platform::SocketManagerFactory::getSocketManager().sendAll(fd_, data);
 }
 
 bool Socket::sendAll(const std::string& data) { return sendAll(toBytes(data)); }
 
 bool Socket::recvSome(Bytes& out, size_t maxBytes) {
-  std::vector<std::uint8_t> buffer(std::min(maxBytes, static_cast<size_t>(65536)));
-  const ssize_t got = ::recv(fd_, reinterpret_cast<char*>(buffer.data()), buffer.size(),
-                             MSG_NOSIGNAL);
-  if (got > 0) {
-    out.insert(out.end(), buffer.begin(), buffer.begin() + got);
-    return true;
-  }
-  return false;
+  if (fd_ == platform::kInvalidSocket) return false;
+  return platform::SocketManagerFactory::getSocketManager().recvSome(fd_, out, maxBytes);
 }
 
 std::string HttpRequest::header(const std::string& key) const {
@@ -628,55 +566,31 @@ HttpServer::HttpServer(uint16_t port, Handler handler, WsHandler wsHandler,
       wsHandler_(std::move(wsHandler)) {}
 
 bool HttpServer::bind() {
-  addrinfo hints{};
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-  hints.ai_flags = AI_PASSIVE;
-  addrinfo* result = nullptr;
-  const std::string service = std::to_string(port_);
-  if (::getaddrinfo(host_.empty() ? nullptr : host_.c_str(), service.c_str(), &hints,
-                    &result) != 0) {
-    return false;
-  }
-  bool bound = false;
-  for (addrinfo* it = result; it != nullptr; it = it->ai_next) {
-    const int fd = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-    if (fd < 0) continue;
-    int yes = 1;
-    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-    if (::bind(fd, it->ai_addr, it->ai_addrlen) == 0 && ::listen(fd, 128) == 0) {
-      listenFd_ = fd;
-      bound = true;
-      break;
-    }
-    ::close(fd);
-  }
-  ::freeaddrinfo(result);
-  if (!bound) return false;
-  timeval tv{0, 200000};
-  ::setsockopt(listenFd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  return true;
+  listenFd_ = platform::SocketManagerFactory::getSocketManager().listen(host_, port_);
+  return listenFd_ != platform::kInvalidSocket;
 }
 
 bool HttpServer::serve() {
   const Handler handler = handler_;
   const WsHandler wsHandler = wsHandler_;
+  auto& manager = platform::SocketManagerFactory::getSocketManager();
   while (!stop_) {
-    sockaddr_in peer{};
-    socklen_t peerLen = sizeof(peer);
-    const int fd = ::accept(listenFd_, reinterpret_cast<sockaddr*>(&peer), &peerLen);
-    if (fd < 0) {
-      if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
-      break;
+    platform::SocketHandle fd = platform::kInvalidSocket;
+    std::string peer;
+    switch (manager.accept(listenFd_, fd, peer)) {
+      case platform::ISocketManager::AcceptResult::kRetry:
+        continue;
+      case platform::ISocketManager::AcceptResult::kFatal:
+        return true;
+      case platform::ISocketManager::AcceptResult::kAccepted:
+        break;
     }
-    char peerBuf[INET_ADDRSTRLEN] = {0};
-    ::inet_ntop(AF_INET, &peer.sin_addr, peerBuf, sizeof(peerBuf));
-    std::thread([handler, wsHandler, fd, peerBuf]() {
+    std::thread([handler, wsHandler, fd, peer = std::move(peer)]() {
       try {
         Socket socket(fd);
         auto request = readRequest(socket);
         if (!request) return;
-        request->peer = peerBuf;
+        request->peer = peer;
         if (request->tooLarge) {
           socket.sendAll(HttpResponse::text(413, "payload too large").serialize());
           return;
@@ -714,10 +628,11 @@ bool HttpServer::start() {
 
 void HttpServer::stop() {
   stop_ = true;
-  if (listenFd_ >= 0) {
-    ::shutdown(listenFd_, SHUT_RDWR);
-    ::close(listenFd_);
-    listenFd_ = -1;
+  if (listenFd_ != platform::kInvalidSocket) {
+    auto& manager = platform::SocketManagerFactory::getSocketManager();
+    manager.shutdown(listenFd_);
+    manager.close(listenFd_);
+    listenFd_ = platform::kInvalidSocket;
   }
 }
 
@@ -727,27 +642,22 @@ std::string acceptKey(const std::string& clientKey) {
   return base64Encode(sha1Raw(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
 }
 
-void sendText(int fd, const std::string& text) { sendFrame(fd, 0x1, toBytes(text)); }
+bool sendText(platform::SocketHandle fd, const std::string& text) {
+  return sendFrame(fd, 0x1, toBytes(text));
+}
 
-void sendPing(int fd) { sendFrame(fd, 0x9, Bytes{}); }
+bool sendPing(platform::SocketHandle fd) { return sendFrame(fd, 0x9, Bytes{}); }
 
 namespace {
 
-bool recvInto(int fd, Bytes& buffer) {
-  std::vector<std::uint8_t> chunk(65536);
-  const ssize_t got = ::recv(fd, reinterpret_cast<char*>(chunk.data()), chunk.size(),
-                             MSG_NOSIGNAL);
-  if (got > 0) {
-    buffer.insert(buffer.end(), chunk.begin(), chunk.begin() + got);
-    return true;
-  }
-  if (got < 0 && errno == EINTR) return true;
-  return false;
+bool recvInto(platform::SocketHandle fd, Bytes& buffer) {
+  return platform::SocketManagerFactory::getSocketManager().recvSome(
+      fd, buffer, 65536);
 }
 
 }  // namespace
 
-Frame recvFrame(int fd, Bytes& buffer) {
+Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
   while (true) {
     if (buffer.size() < 2) {
       if (!recvInto(fd, buffer)) {
@@ -825,7 +735,7 @@ Frame recvFrame(int fd, Bytes& buffer) {
   }
 }
 
-Frame recvFrame(int fd) {
+Frame recvFrame(platform::SocketHandle fd) {
   Bytes buffer;
   return recvFrame(fd, buffer);
 }
