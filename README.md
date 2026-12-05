@@ -23,6 +23,28 @@ ctest --test-dir build --output-on-failure
 
 Или one-liner: `./scripts/test.sh`.
 
+### Windows
+
+Поддерживаются оба тулчейна — MSVC (Visual Studio 2022) и MinGW (MSYS2, UCRT64):
+
+```powershell
+# MSVC (Visual Studio 2022 + CMake)
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+```bash
+# MinGW (MSYS2):
+#   pacman -S mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Бинарники MSVC оказываются в `build\Debug\` (или `build\Release\`), MinGW —
+сразу в `build\`.
+
 ## Запуск
 
 ```bash
@@ -36,10 +58,12 @@ ctest --test-dir build --output-on-failure
 ./build/fmtrans daemon stop
 ```
 
-Настройки хранятся в `$FMTRANS_HOME` (по умолчанию `~/.fmtrans`):
+Настройки хранятся в `$FMTRANS_HOME` (по умолчанию `~/.fmtrans`, на Windows —
+`%USERPROFILE%\.fmtrans`):
 `local.conf` (host/port/name/root), `state.json` (пиры и сообщения),
 `data/` (файлы), `daemon.pid`. Файлы конфигурации сохраняются с правами `0600`,
-домашний каталог — `0700`.
+домашний каталог — `0700`; на Windows эти биты прав не применяются (операция
+считается успешной — модель прав NTFS устроена иначе).
 
 `--host` задаёт адрес, на котором демон слушает (по умолчанию `127.0.0.1`).
 Чтобы принимать подключения с других устройств, укажите `--host 0.0.0.0`
@@ -73,10 +97,12 @@ fmtrans events 192.168.1.10:9100
 CLI (ru) --DeviceClient(HTTP)--> fmtransd A --DeviceClient--> fmtransd B ...
 ```
 
-- `net` — POSIX TCP, HTTP/1.1 клиент/сервер, WebSocket-кадры, SHA1/base64.
+- `net` — TCP, HTTP/1.1 клиент/сервер, WebSocket-кадры, SHA1/base64.
 - `core` — `IDevice`, `DeviceClient`, типы данных, конфигурация.
 - `state` — пиры, сообщения, файлы с защитой от выхода за root, WS-подписчики.
 - `daemon` — HTTP-роутер `/api/v1/*` и WS `/ws`.
+- `platform` — абстракции файлов/сокетов/процессов: интерфейсы + фабрики,
+  POSIX-реализация (`platform_unix.cpp`) и Windows (`platform_win.cpp`).
 - `app` — `fmtransd` (демон) и `fmtrans` (CLI).
 
 ### Протокол
@@ -97,6 +123,6 @@ CLI (ru) --DeviceClient(HTTP)--> fmtransd A --DeviceClient--> fmtransd B ...
 - `integration` — 3 демона в отдельных домах: parity local/remote,
   шеринг, файлы/папки и защита путей, сообщения + WS, отключение.
 - `cli` — реальные фоновые демоны и все команды CLI, включая папки,
-  живую ленту.
+  живую ленту. На Windows — PowerShell-порт `tests/cli_test.ps1`.
 
 Все тесты запускаются на каждом коммите (`scripts/test.sh`).

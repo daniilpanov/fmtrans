@@ -100,8 +100,18 @@ Message Message::fromJson(const json& value) {
 }
 
 std::string homeDir() {
-  const char* env = std::getenv("FMTRANS_HOME");
-  std::string path = env ? env : std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/.fmtrans";
+  std::string path;
+  if (const char* env = std::getenv("FMTRANS_HOME"); env && *env) {
+    path = env;
+  } else {
+    // FMTRANS_HOME -> HOME (POSIX) -> USERPROFILE -> LOCALAPPDATA, so the
+    // same code produces a sensible per-user directory on both OSes.
+    const char* base = std::getenv("HOME");
+    if (!base || !*base) base = std::getenv("USERPROFILE");
+    if (!base || !*base) base = std::getenv("LOCALAPPDATA");
+    if (!base || !*base) base = ".";
+    path = std::string(base) + "/.fmtrans";
+  }
   std::filesystem::create_directories(path);
   platform::setFilePermissions(path, 0700);
   return path;
@@ -151,8 +161,7 @@ std::string makeId() {
 std::string nowIso() {
   const auto now = std::chrono::system_clock::now();
   std::time_t time = std::chrono::system_clock::to_time_t(now);
-  std::tm tm{};
-  gmtime_r(&time, &tm);
+  const std::tm tm = gmtimeUtc(time);
   char buffer[32];
   std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tm);
   return buffer;

@@ -10,7 +10,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 if(MSVC)
-  add_compile_options(/W4)
+  add_compile_options(/W4 /utf-8)
+  # getenv() and friends trigger C4996 "unsafe" warnings in every TU that
+  # reads the environment (core.cpp, main_cli.cpp); silence them globally.
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 endif()
@@ -23,7 +26,11 @@ find_package(Threads REQUIRED)
 # constant is absent (IDE builds without CMake).
 if(WIN32)
   add_library(fmtrans_platform-win OBJECT src/platform_win.cpp)
-  target_compile_definitions(fmtrans_platform-win PUBLIC FMTRANS_PLATFORM_WIN=1)
+  target_compile_definitions(fmtrans_platform-win
+    PUBLIC FMTRANS_PLATFORM_WIN=1
+    PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  # winsock: PUBLIC so fmtrans_core and every executable/test link it too.
+  target_link_libraries(fmtrans_platform-win PUBLIC ws2_32)
   set(FMTRANS_PLATFORM_TARGET fmtrans_platform-win)
 else()
   add_library(fmtrans_platform-unix OBJECT src/platform_unix.cpp)
@@ -59,6 +66,12 @@ add_executable(integration_tests tests/integration.cpp)
 target_link_libraries(integration_tests PRIVATE fmtrans_core)
 target_compile_definitions(integration_tests PRIVATE FMTRANSD_PATH="$<TARGET_FILE:fmtransd>")
 add_test(NAME integration COMMAND integration_tests)
-add_test(NAME cli COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.sh
-         $<TARGET_FILE:fmtrans>)
+if(WIN32)
+  add_test(NAME cli COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+           -File ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.ps1
+           $<TARGET_FILE:fmtrans>)
+else()
+  add_test(NAME cli COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.sh
+           $<TARGET_FILE:fmtrans>)
+endif()
 set_tests_properties(cli PROPERTIES TIMEOUT 180)
