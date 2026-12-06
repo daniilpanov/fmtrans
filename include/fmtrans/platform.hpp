@@ -7,9 +7,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <string>
-#include <system_error>
+#include <vector>
 
 #include "fmtrans/bytes.hpp"
 
@@ -56,8 +55,49 @@ bool close(SocketHandle fd);
 
 // ---------- Process operations ----------
 
+// What spawnDaemon observed while waiting for readiness.
+struct SpawnResult {
+  pid_t pid = -1;
+  bool ready = false;
+  std::string output;
+};
+
+// Spawns `exe` with `args` detached from the terminal (own session on
+// POSIX, DETACHED_PROCESS on Windows). stdin/stderr go to /dev/null;
+// stdout is a pipe that the parent reads until it sees a line containing
+// `readyMarker` (then closes it) or the child exits / the timeout hits.
+// An empty `readyMarker` skips the wait entirely — only valid when the
+// child never writes to stdout. `ready` reports whether the marker appeared
+// in time and `output` holds everything captured (for error messages).
+// Returns the child pid (<= 0 on spawn failure).
+SpawnResult spawnDaemon(const std::string& exe,
+                        const std::vector<std::string>& args,
+                        const std::string& readyMarker,
+                        int readyTimeoutMs);
+
+// Terminates the process and reaps it (POSIX: SIGTERM + waitpid).
+void stop(pid_t pid);
+
 bool processExists(pid_t pid);
 std::string processCmdline(pid_t pid);
+
+// Absolute path of `name` sitting next to the current executable
+// (e.g. fmtransd next to fmtrans). Falls back to plain `name` (PATH
+// lookup) when the executable location cannot be determined.
+std::string siblingExecutable(const std::string& name);
+
+bool setEnv(const std::string& key, const std::string& value);
+std::string getEnv(const std::string& key);
+
+// Creates a fresh temporary directory and returns its path.
+std::string makeTempDir();
+
+// Binds an ephemeral loopback port, closes it, returns the number.
+uint16_t freePort();
+
+// Creates a connected pair of stream sockets (POSIX: socketpair;
+// Windows: loopback TCP pair). Returns false on failure.
+bool createSocketPair(SocketHandle& first, SocketHandle& second);
 
 // ---------- File operations ----------
 
