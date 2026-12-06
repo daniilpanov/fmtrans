@@ -5,6 +5,7 @@
 // Windows implementation: src/platform_win.cpp (selected by CMake).
 // The public header never includes OS headers.
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -27,13 +28,31 @@ constexpr SocketHandle kInvalidSocket = -1;
 
 // ---------- Socket operations ----------
 
-int lastSocketError();
-int wouldBlockError();
-SocketHandle createSocket();
-bool closeSocket(SocketHandle fd);
-bool setSocketTimeouts(SocketHandle fd, int timeoutMs);
-bool setSocketNonBlocking(SocketHandle fd, bool nonBlocking);
-std::string socketErrorString(int err);
+// Blocking socket syscalls (connect/listen/accept/send/recv/timeouts) live
+// here; net.cpp keeps only protocol logic.
+
+enum class AcceptResult {
+  kAccepted,  // a connection was accepted; out/peer are filled
+  kRetry,     // transient failure (would-block / timeout / interrupted)
+  kFatal,     // listener is unusable; stop accepting
+};
+
+// Creates and connects a new socket; kInvalidSocket on failure.
+SocketHandle connectTo(const std::string& host, uint16_t port, int timeoutMs);
+// Creates, binds and listens on host:port (empty host = any address).
+SocketHandle listen(const std::string& host, uint16_t port);
+// Accepts one connection. On kAccepted fills `out` and the peer address.
+AcceptResult accept(SocketHandle listenFd, SocketHandle& out,
+                    std::string& peer);
+
+// Sends the whole buffer (loops, retries on EINTR).
+bool sendAll(SocketHandle fd, const Bytes& data);
+// Appends up to maxBytes; false on EOF or error.
+bool recvSome(SocketHandle fd, Bytes& out, size_t maxBytes);
+
+bool setTimeouts(SocketHandle fd, int timeoutMs);
+bool shutdown(SocketHandle fd);
+bool close(SocketHandle fd);
 
 // ---------- Process operations ----------
 

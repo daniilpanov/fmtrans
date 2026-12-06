@@ -130,7 +130,7 @@ namespace ws {
 
 std::string acceptKey(const std::string& clientKey);
 
-void sendText(platform::SocketHandle fd, const std::string& text);
+bool sendText(platform::SocketHandle fd, const std::string& text);
 
 struct Frame {
   int opcode = -1;
