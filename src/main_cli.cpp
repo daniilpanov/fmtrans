@@ -4,24 +4,15 @@
 #include "fmtrans/net.hpp"
 #include "fmtrans/platform.hpp"
 
-#if defined(_WIN32)
-#error "Windows port not yet implemented: main_cli.cpp uses POSIX process APIs"
-#else
-#include <fcntl.h>
-#include <poll.h>
-#include <csignal>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
-#include <cerrno>
-#include <cstring>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <thread>
+#include <vector>
 
 using namespace fmtrans;
 
@@ -246,11 +237,8 @@ int readPid() {
 }
 
 bool isDaemonProcess(int pid) {
-#if defined(_WIN32)
-  return platform::processExists(pid);
-#else
   if (pid <= 0) return false;
-  if (::kill(pid, 0) != 0) return false;
+  if (!platform::processExists(pid)) return false;
   const std::string cmdline = platform::processCmdline(pid);
   // /proc/<pid>/cmdline is NUL-separated argv; match only argv[0]'s file
   // name. An empty cmdline means we cannot tell (e.g. a kernel thread the
@@ -260,7 +248,17 @@ bool isDaemonProcess(int pid) {
   const std::string base =
       argv0.substr(argv0.find_last_of('/') + 1);
   return base == "fmtrans" || base == "fmtransd";
-#endif
+}
+
+std::vector<std::string> daemonArgs(const Args& args) {
+  std::vector<std::string> result;
+  for (const char* flag : {"port", "name", "root", "host"}) {
+    if (args.has(flag)) {
+      result.push_back("--" + std::string(flag));
+      result.push_back(args.get(flag));
+    }
+  }
+  return result;
 }
 
 }  // namespace
@@ -289,85 +287,46 @@ int main(int argc, char** argv) {
           std::cout << "Демон уже запущен.\n";
           return 0;
         }
-        const LocalConfig config = configFromArgs(args);
-        int pipeFd[2];
-        if (::pipe(pipeFd) != 0) {
-          std::cerr << "Не удалось создать канал запуска.\n";
-          return 1;
-        }
-        const pid_t pid = fork();
-        if (pid < 0) {
-          ::close(pipeFd[0]);
-          ::close(pipeFd[1]);
+        const std::string exe = platform::siblingExecutable("fmtransd");
+        const auto spawned =
+            platform::spawnDaemon(exe, daemonArgs(args), "listening on", 5000);
+        if (spawned.pid <= 0) {
           std::cerr << "Не удалось запустить процесс.\n";
           return 1;
         }
-        if (pid == 0) {
-          ::close(pipeFd[0]);
-          setsid();
-          const int devnull = ::open("/dev/null", O_RDWR);
-          ::dup2(devnull, STDIN_FILENO);
-          ::dup2(devnull, STDOUT_FILENO);
-          ::dup2(devnull, STDERR_FILENO);
-          ::close(devnull);
-          Daemon daemon(config);
-          if (!daemon.bind()) _exit(1);
-          const char ready = '1';
-          const ssize_t written = ::write(pipeFd[1], &ready, 1);
-          ::close(pipeFd[1]);
-          if (written != 1) _exit(1);
-          _exit(daemon.serve() ? 0 : 1);
-        }
-        ::close(pipeFd[1]);
-        bool started = false;
-        for (int waited = 0; waited < 5000; waited += 50) {
-          pollfd pfd{pipeFd[0], POLLIN, 0};
-          const int ready = ::poll(&pfd, 1, 50);
-          if (ready > 0) {
-            char reply = 0;
-            const ssize_t got = ::read(pipeFd[0], &reply, 1);
-            if (got == 1 && reply == '1') started = true;
-            break;
-          }
-          if (ready < 0 && errno != EINTR) break;
-        }
-        ::close(pipeFd[0]);
-        if (!started) {
-          ::kill(pid, SIGTERM);
-          ::waitpid(pid, nullptr, 0);
-          ::unlink(pidPath().c_str());
-          std::cerr << "Демон не смог запуститься (порт занят или конфигурация неверна).\n";
+        if (!spawned.ready) {
+          platform::stop(spawned.pid);
+          fs::remove(pidPath());
+          std::cerr << "Демон не смог запуститься (порт занят или конфигурация неверна).";
+          if (!spawned.output.empty()) std::cerr << " " << spawned.output;
+          std::cerr << "\n";
           return 1;
         }
         std::ofstream output(pidPath(), std::ios::trunc);
-        output << pid;
-        std::cout << "Демон запущен (pid " << pid << ").\n";
+        output << spawned.pid;
+        std::cout << "Демон запущен (pid " << spawned.pid << ").\n";
         return 0;
       }
       if (action == "stop") {
         const int pid = readPid();
         if (!isDaemonProcess(pid)) {
-          ::unlink(pidPath().c_str());
+          fs::remove(pidPath());
           std::cout << "Демон не запущен.\n";
           return 0;
         }
         // The daemon is not our child (it was started by an earlier CLI
         // run), so waitpid cannot reap it — poll for exit instead, with the
         // same 5 s cap the Windows path uses.
-        if (::kill(pid, SIGTERM) != 0) {
-          std::cerr << "Не удалось отправить SIGTERM демону (pid " << pid
-                    << "): " << std::strerror(errno) << ".\n";
-          return 1;
-        }
+        platform::stop(pid);
         for (int waited = 0; waited < 5000; waited += 50) {
-          if (::kill(pid, 0) != 0) break;
-          ::usleep(50 * 1000);
+          if (!platform::processExists(pid)) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        if (::kill(pid, 0) == 0) {
+        if (platform::processExists(pid)) {
           std::cerr << "Демон (pid " << pid << ") не остановился за 5 секунд.\n";
           return 1;
         }
-        ::unlink(pidPath().c_str());
+        fs::remove(pidPath());
         std::cout << "Демон остановлен.\n";
         return 0;
       }
