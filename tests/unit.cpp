@@ -75,12 +75,8 @@ void testHttpRoundtrip() {
       }
       return net::HttpResponse::json(404, "{\"ok\":false}");
     });
-  std::atomic<bool> ready{false};
-  std::thread worker([&] {
-    ready = true;
-    server.start();
-  });
-  while (!ready) std::this_thread::yield();
+  CHECK(server.bind());
+  std::thread worker([&] { server.serve(); });
   net::HttpClient client;
   const auto result = client.request("POST", "127.0.0.1", port, "/echo",
                                      {{"X-Test", "value"}}, toBytes("payload"));
