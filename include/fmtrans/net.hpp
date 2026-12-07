@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -151,7 +152,8 @@ class HttpServer {
   Handler handler_;
   WsHandler wsHandler_;
   int listenFd_ = -1;
-  bool stop_ = false;
+  // Written by stop() on one thread, read by serve() on another.
+  std::atomic<bool> stop_{false};
 };
 
 namespace ws {
