@@ -625,18 +625,10 @@ bool sendText(platform::SocketHandle fd, const std::string& text) {
   return sendFrame(fd, 0x1, toBytes(text));
 }
 
-namespace {
-
-bool recvInto(platform::SocketHandle fd, Bytes& buffer) {
-  return platform::recvSome(fd, buffer, 65536);
-}
-
-}  // namespace
-
 Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
   while (true) {
     if (buffer.size() < 2) {
-      if (!recvInto(fd, buffer)) {
+      if (!platform::recvSome(fd, buffer, 65536)) {
         Frame frame;
         frame.close = true;
         return frame;
@@ -650,7 +642,7 @@ Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
     size_t header = 2;
     if (length == 126) {
       if (buffer.size() < 4) {
-        if (!recvInto(fd, buffer)) {
+        if (!platform::recvSome(fd, buffer, 65536)) {
           Frame frame;
           frame.close = true;
           return frame;
@@ -662,7 +654,7 @@ Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
       header = 4;
     } else if (length == 127) {
       if (buffer.size() < 10) {
-        if (!recvInto(fd, buffer)) {
+        if (!platform::recvSome(fd, buffer, 65536)) {
           Frame frame;
           frame.close = true;
           return frame;
@@ -683,7 +675,7 @@ Frame recvFrame(platform::SocketHandle fd, Bytes& buffer) {
     const size_t maskBytes = masked ? 4 : 0;
     const size_t total = header + maskBytes + static_cast<size_t>(length);
     if (buffer.size() < total) {
-      if (!recvInto(fd, buffer)) {
+      if (!platform::recvSome(fd, buffer, 65536)) {
         Frame frame;
         frame.close = true;
         return frame;
