@@ -64,8 +64,9 @@ class DaemonProc {
   DaemonProc& operator=(const DaemonProc&) = delete;
 
   bool start() {
-    // spawnDaemon forks this process, so the child inherits our environment:
-    // FMTRANS_HOME must be set in the parent right before the spawn. The
+    // On POSIX spawnDaemon forks this process; on Windows CreateProcess
+    // inherits our environment block — either way the child sees what the
+    // parent has, so FMTRANS_HOME must be set right before the spawn. The
     // test process itself never reads FMTRANS_HOME (only the daemon does),
     // so we only restore a pre-existing non-empty value.
     const std::string previousHome = platform::getEnv("FMTRANS_HOME");
@@ -872,8 +873,9 @@ void testBrowseInaccessibleDirectory() {
   const fs::path unreadableDir = fs::path(node.root()) / "unreadable";
   fs::create_directories(unreadableDir);
   // POSIX: chmod 0000 makes the directory unreadable for the daemon.
-  // Windows ignores this (no-op), the test then just verifies browse still
-  // works with a present subdirectory.
+  // std::filesystem::permissions cannot confer that on Windows, so the
+  // test there only verifies browse still works with a present
+  // subdirectory.
   std::error_code permEc;
   fs::permissions(unreadableDir, fs::perms::none, permEc);
 
