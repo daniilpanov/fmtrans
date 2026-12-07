@@ -288,6 +288,10 @@ int main(int argc, char** argv) {
           return 0;
         }
         const std::string exe = platform::siblingExecutable("fmtransd");
+        if (!fs::exists(exe)) {
+          std::cerr << "fmtransd не найден рядом с fmtrans: " << exe << "\n";
+          return 1;
+        }
         const auto spawned =
             platform::spawnDaemon(exe, daemonArgs(args), "listening on", 5000);
         if (spawned.pid <= 0) {

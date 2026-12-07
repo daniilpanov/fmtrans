@@ -17,9 +17,14 @@ int main(int argc, char** argv) {
 
   try {
     Daemon daemon(config);
-    return daemon.run() ? 0 : 1;
+    if (daemon.run()) return 0;
+    // stdout, not stderr: spawnDaemon pipes only stdout back to the
+    // starting CLI, so this line is what it surfaces as SpawnResult.output.
+    std::cout << "fmtransd: cannot bind " << config.host << ":"
+              << config.port << std::endl;
+    return 1;
   } catch (const std::exception& exception) {
-    std::cerr << "fmtransd: " << exception.what() << std::endl;
+    std::cout << "fmtransd: " << exception.what() << std::endl;
     return 1;
   }
 }
