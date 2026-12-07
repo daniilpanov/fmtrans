@@ -2,6 +2,7 @@
 #include "fmtrans/core.hpp"
 #include "fmtrans/net.hpp"
 #include "fmtrans/platform.hpp"
+#include "support.hpp"
 
 #include <chrono>
 #include <cstdlib>

@@ -89,19 +89,6 @@ std::string processCmdline(pid_t pid);
 // lookup) when the executable location cannot be determined.
 std::string siblingExecutable(const std::string& name);
 
-bool setEnv(const std::string& key, const std::string& value);
-std::string getEnv(const std::string& key);
-
-// Creates a fresh temporary directory and returns its path.
-std::string makeTempDir();
-
-// Binds an ephemeral loopback port, closes it, returns the number.
-uint16_t freePort();
-
-// Creates a connected pair of stream sockets (POSIX: socketpair;
-// Windows: loopback TCP pair). Returns false on failure.
-bool createSocketPair(SocketHandle& first, SocketHandle& second);
-
 // ---------- File operations ----------
 
 // On Windows permission bits are not applicable: no-op, returns true.

@@ -2,6 +2,7 @@
 #include "fmtrans/net.hpp"
 #include "fmtrans/platform.hpp"
 #include "fmtrans/sha1.hpp"
+#include "support.hpp"
 
 #include <atomic>
 #include <iostream>
