@@ -105,8 +105,9 @@ CLI (ru) --DeviceClient(HTTP)--> fmtransd A --DeviceClient--> fmtransd B ...
 - `core` — `IDevice`, `DeviceClient`, типы данных, конфигурация.
 - `state` — пиры, сообщения, файлы с защитой от выхода за root, WS-подписчики.
 - `daemon` — HTTP-роутер `/api/v1/*` и WS `/ws`.
-- `platform` — абстракции файлов/сокетов/процессов: интерфейсы + фабрики,
-  POSIX-реализация (`platform_unix.cpp`) и Windows (`platform_win.cpp`).
+- `platform` — абстракции файлов/сокетов/процессов: свободные функции
+  `platform.hpp` с одной реализацией на ОС (`platform_unix.cpp`,
+  `platform_win.cpp`).
 - `app` — `fmtransd` (демон) и `fmtrans` (CLI).
 
 ### Протокол
