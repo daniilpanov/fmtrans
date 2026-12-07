@@ -156,7 +156,8 @@ std::string makeId();
 inline std::tm gmtimeUtc(std::time_t time) {
   std::tm result{};
 #ifdef _WIN32
-  gmtime_s(&result, &time);
+  // Fails on out-of-range times; result stays zeroed instead of garbage.
+  if (gmtime_s(&result, &time) != 0) return {};
 #else
   gmtime_r(&time, &result);
 #endif
