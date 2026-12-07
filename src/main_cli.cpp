@@ -15,6 +15,7 @@
 #endif
 
 #include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -350,8 +351,22 @@ int main(int argc, char** argv) {
           std::cout << "Демон не запущен.\n";
           return 0;
         }
-        ::kill(pid, SIGTERM);
-        ::waitpid(pid, nullptr, 0);
+        // The daemon is not our child (it was started by an earlier CLI
+        // run), so waitpid cannot reap it — poll for exit instead, with the
+        // same 5 s cap the Windows path uses.
+        if (::kill(pid, SIGTERM) != 0) {
+          std::cerr << "Не удалось отправить SIGTERM демону (pid " << pid
+                    << "): " << std::strerror(errno) << ".\n";
+          return 1;
+        }
+        for (int waited = 0; waited < 5000; waited += 50) {
+          if (::kill(pid, 0) != 0) break;
+          ::usleep(50 * 1000);
+        }
+        if (::kill(pid, 0) == 0) {
+          std::cerr << "Демон (pid " << pid << ") не остановился за 5 секунд.\n";
+          return 1;
+        }
         ::unlink(pidPath().c_str());
         std::cout << "Демон остановлен.\n";
         return 0;
