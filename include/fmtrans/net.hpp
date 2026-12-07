@@ -58,18 +58,12 @@ struct HttpResponse {
   std::string reason;
   std::map<std::string, std::string> headers;
   Bytes body;
-  // Optional streaming producer for the response body. When set, the server
-  // sends headers (without Content-Length) and then repeatedly calls this
-  // producer to get chunks, sending each to the client. Used for large
-  // downloads; `body` is ignored.
-  BodyProducer bodyStream;
 
   static HttpResponse json(int status, const std::string& body);
   static HttpResponse text(int status, const std::string& body);
   static HttpResponse bytes(int status, const Bytes& body,
                             const std::string& mime = "application/octet-stream");
-  // Serializes headers only (no body). When bodyStream is set, omits
-  // Content-Length (uses Connection: close).
+  // Serializes headers only (no body).
   Bytes serializeHeaders() const;
   Bytes serialize() const;
 };

@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -25,14 +24,5 @@ using ByteReader = std::function<size_t(Bytes& out, size_t maxBytes)>;
 
 // Streaming sink: writes `data`, returns false on error.
 using ByteWriter = std::function<bool(const Bytes& data)>;
-
-// Streaming producer for a response: fills `chunk` with the next block of data
-// and returns true, or returns false when the stream is exhausted/failed.
-using BodyProducer = std::function<bool(Bytes& chunk)>;
-
-namespace fs_byte_reader {
-// Reads from a std::istream (binary).
-ByteReader fromStream(std::istream& input);
-}  // namespace fs_byte_reader
 
 }  // namespace fmtrans

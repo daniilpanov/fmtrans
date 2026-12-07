@@ -178,21 +178,14 @@ Bytes HttpResponse::serializeHeaders() const {
   for (const auto& [key, value] : headers) {
     head << key << ": " << value << "\r\n";
   }
-  if (bodyStream) {
-    // Streaming response: no Content-Length, close when done.
-    head << "Connection: close\r\n\r\n";
-  } else {
-    head << "Content-Length: " << body.size() << "\r\n";
-    head << "Connection: close\r\n\r\n";
-  }
+  head << "Content-Length: " << body.size() << "\r\n";
+  head << "Connection: close\r\n\r\n";
   return toBytes(head.str());
 }
 
 Bytes HttpResponse::serialize() const {
   Bytes result = serializeHeaders();
-  if (!bodyStream) {
-    result.insert(result.end(), body.begin(), body.end());
-  }
+  result.insert(result.end(), body.begin(), body.end());
   return result;
 }
 
@@ -579,15 +572,7 @@ bool HttpServer::serve() {
         const HttpResponse response = handler(*request, socket);
         const Bytes headers = response.serializeHeaders();
         if (!socket.sendAll(headers)) return;
-        if (response.bodyStream) {
-          Bytes chunk;
-          while (response.bodyStream(chunk)) {
-            if (!socket.sendAll(chunk)) return;
-            chunk.clear();
-          }
-        } else {
-          socket.sendAll(response.body);
-        }
+        socket.sendAll(response.body);
       } catch (const std::exception& exception) {
         std::cerr << "serve thread: caught exception: " << exception.what() << std::endl;
       } catch (...) {
