@@ -236,6 +236,16 @@ int readPid() {
   return pid;
 }
 
+// Removes the pid file only if it still holds `pid`: between reading the
+// file and removing it a racing `daemon start` may have rewritten it with
+// a fresh, live pid.
+void removePidFileIfHolds(int pid) {
+  std::ifstream input(pidPath());
+  int held = 0;
+  input >> held;
+  if (input && held == pid) fs::remove(pidPath());
+}
+
 bool isDaemonProcess(int pid) {
   if (pid <= 0) return false;
   if (!platform::processExists(pid)) return false;
@@ -283,7 +293,8 @@ int main(int argc, char** argv) {
     if (command == "daemon") {
       const std::string action = arg(1);
       if (action == "start") {
-        if (isDaemonProcess(readPid())) {
+        const int existingPid = readPid();
+        if (isDaemonProcess(existingPid)) {
           std::cout << "Демон уже запущен.\n";
           return 0;
         }
@@ -300,7 +311,7 @@ int main(int argc, char** argv) {
         }
         if (!spawned.ready) {
           platform::stop(spawned.pid);
-          fs::remove(pidPath());
+          removePidFileIfHolds(existingPid);
           std::cerr << "Демон не смог запуститься (порт занят или конфигурация неверна).";
           if (!spawned.output.empty()) std::cerr << " " << spawned.output;
           std::cerr << "\n";
@@ -314,7 +325,7 @@ int main(int argc, char** argv) {
       if (action == "stop") {
         const int pid = readPid();
         if (!isDaemonProcess(pid)) {
-          fs::remove(pidPath());
+          removePidFileIfHolds(pid);
           std::cout << "Демон не запущен.\n";
           return 0;
         }
@@ -330,7 +341,7 @@ int main(int argc, char** argv) {
           std::cerr << "Демон (pid " << pid << ") не остановился за 5 секунд.\n";
           return 1;
         }
-        fs::remove(pidPath());
+        removePidFileIfHolds(pid);
         std::cout << "Демон остановлен.\n";
         return 0;
       }
