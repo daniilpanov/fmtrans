@@ -69,22 +69,27 @@ class DaemonProc {
     // parent has, so FMTRANS_HOME must be set right before the spawn. The
     // test process itself never reads FMTRANS_HOME (only the daemon does),
     // so we only restore a pre-existing non-empty value.
-    const std::string previousHome = platform::getEnv("FMTRANS_HOME");
-    platform::setEnv("FMTRANS_HOME", home_);
-    const std::string root = home_ + "/data";
-    const auto spawned = platform::spawnDaemon(
-        FMTRANSD_PATH,
-        {"--port", std::to_string(port_), "--name", name_, "--root", root},
-        "listening on", 5000);
-    if (!previousHome.empty()) platform::setEnv("FMTRANS_HOME", previousHome);
-    if (spawned.pid <= 0) return false;
-    if (!spawned.ready) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+      const std::string previousHome = platform::getEnv("FMTRANS_HOME");
+      platform::setEnv("FMTRANS_HOME", home_);
+      const std::string root = home_ + "/data";
+      const auto spawned = platform::spawnDaemon(
+          FMTRANSD_PATH,
+          {"--port", std::to_string(port_), "--name", name_, "--root", root},
+          "listening on", 5000);
+      if (!previousHome.empty()) platform::setEnv("FMTRANS_HOME", previousHome);
+      if (spawned.pid <= 0) return false;
+      if (spawned.ready) {
+        pid_ = spawned.pid;
+        return true;
+      }
       // Reap the child so a failed bind (port busy) leaves no zombie.
       platform::stop(spawned.pid);
-      return false;
+      // freePort() releases the port before the daemon binds it, so
+      // someone else may have grabbed it in between; retry elsewhere.
+      port_ = freePort();
     }
-    pid_ = spawned.pid;
-    return true;
+    return false;
   }
 
   void stop() {
@@ -639,9 +644,10 @@ void testStartupPrunesUnreachablePeers() {
     // Перезапускаем A — при старте должен обнаружить, что B недоступен,
     // и удалить его из списка.
     a.stop();
-    // Задержка, чтобы старый процесс полностью освободил порт.
-    sleepMs(1000);
-    a.start();
+    // Старый процесс может ещё удерживать порт, когда stop() вернулся:
+    // start() сам повторяет попытку на свежем порте вместо фиксированной
+    // задержки.
+    CHECK(a.start());
     CHECK(a.waitReady());
 
     bool pruned = true;
