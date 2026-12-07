@@ -24,26 +24,6 @@
 #include <sstream>
 #include <thread>
 
-namespace fmtrans {
-
-namespace fs_byte_reader {
-
-ByteReader fromStream(std::istream& input) {
-  return [&input](Bytes& out, size_t maxBytes) -> size_t {
-    out.clear();
-    out.resize(maxBytes);
-    input.read(reinterpret_cast<char*>(out.data()),
-               static_cast<std::streamsize>(maxBytes));
-    const auto got = static_cast<size_t>(input.gcount());
-    out.resize(got);
-    return got;
-  };
-}
-
-}  // namespace fs_byte_reader
-
-}  // namespace fmtrans
-
 namespace fmtrans::net {
 namespace {
 
@@ -731,8 +711,6 @@ std::string acceptKey(const std::string& clientKey) {
 }
 
 void sendText(int fd, const std::string& text) { sendFrame(fd, 0x1, toBytes(text)); }
-
-void sendPing(int fd) { sendFrame(fd, 0x9, Bytes{}); }
 
 namespace {
 

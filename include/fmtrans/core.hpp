@@ -93,21 +93,6 @@ class IDevice {
     });
   }
 
-  // Buffered convenience: reads `data` from the reader.
-  static Bytes readAll(ByteReader reader) {
-    Bytes data;
-    Bytes chunk;
-    chunk.resize(65536);
-    while (true) {
-      chunk.clear();
-      const size_t got = reader(chunk, 65536);
-      if (got == 0) break;
-      chunk.resize(got);
-      data.insert(data.end(), chunk.begin(), chunk.end());
-    }
-    return data;
-  }
-
   virtual void sendMessage(const std::string& text, const std::string& to,
                            const std::string& from = "") = 0;
   virtual std::vector<Message> readMessages(uint64_t since) const = 0;

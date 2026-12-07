@@ -68,7 +68,7 @@ net::HttpResponse Daemon::handle(const net::HttpRequest& request,
     }
 
     if (method == "POST" && path == "/api/v1/peers") {
-      if (request.body.empty() && request.bodyReader) {
+      if (request.body.empty()) {
         // Chunked body not supported for peer connect; require Content-Length.
         return error(400, "body required");
       }

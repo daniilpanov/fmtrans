@@ -32,11 +32,6 @@ using ByteWriter = std::function<bool(const Bytes& data)>;
 // and returns true, or returns false when the stream is exhausted/failed.
 using BodyProducer = std::function<bool(Bytes& chunk)>;
 
-namespace fs_byte_reader {
-// Reads from a std::istream (binary).
-ByteReader fromStream(std::istream& input);
-}  // namespace fs_byte_reader
-
 }  // namespace fmtrans
 
 namespace fmtrans::net {
@@ -72,9 +67,6 @@ struct HttpRequest {
   std::map<std::string, std::string> headers;
   std::map<std::string, std::string> query;
   Bytes body;
-  // Optional streaming source for the request body. When set, the server reads
-  // the body from this reader instead of from `body`. Used for large uploads.
-  ByteReader bodyReader;
   // Bytes that arrived after the request body (e.g. an early WebSocket frame).
   Bytes extra;
   // Client address, used to keep sensitive fields for loopback callers only.
@@ -161,7 +153,6 @@ namespace ws {
 std::string acceptKey(const std::string& clientKey);
 
 void sendText(int fd, const std::string& text);
-void sendPing(int fd);
 
 struct Frame {
   int opcode = -1;

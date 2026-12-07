@@ -63,16 +63,6 @@ std::string processCmdline(pid_t pid) {
                      std::istreambuf_iterator<char>());
 }
 
-bool fileExists(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::exists(path, ec);
-}
-
-bool createDirectories(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::create_directories(path, ec);
-}
-
 bool setFilePermissions(const std::string& path, int mode) {
   return ::chmod(path.c_str(), mode) == 0;
 }

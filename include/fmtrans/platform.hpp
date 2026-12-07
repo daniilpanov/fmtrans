@@ -41,8 +41,6 @@ std::string processCmdline(pid_t pid);
 
 // ---------- File operations ----------
 
-bool fileExists(const std::string& path);
-bool createDirectories(const std::string& path);
 bool setFilePermissions(const std::string& path, int mode);
 
 }  // namespace fmtrans::platform
@@ -63,14 +61,6 @@ inline std::string socketErrorString(int err) {
 }
 inline bool processExists(pid_t) { return false; }
 inline std::string processCmdline(pid_t) { return ""; }
-inline bool fileExists(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::exists(path, ec);
-}
-inline bool createDirectories(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::create_directories(path, ec);
-}
 inline bool setFilePermissions(const std::string&, int) { return false; }
 
 }  // namespace fmtrans::platform
@@ -89,8 +79,6 @@ bool setSocketNonBlocking(SocketHandle fd, bool nonBlocking);
 std::string socketErrorString(int err);
 bool processExists(pid_t pid);
 std::string processCmdline(pid_t pid);
-bool fileExists(const std::string& path);
-bool createDirectories(const std::string& path);
 bool setFilePermissions(const std::string& path, int mode);
 
 }  // namespace fmtrans::platform
