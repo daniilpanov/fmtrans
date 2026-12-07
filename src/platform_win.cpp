@@ -251,8 +251,19 @@ SocketHandle listen(const std::string& host, uint16_t port) {
     // socket bind over this listener and silently steal the port.
     ::setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
                  reinterpret_cast<const char*>(&yes), sizeof(yes));
-    if (::bind(sock, it->ai_addr, static_cast<int>(it->ai_addrlen)) == 0 &&
-        ::listen(sock, 128) == 0) {
+    // The same flag refuses the port while connections accepted by a
+    // previous listener linger in TIME_WAIT, which is exactly the state a
+    // daemon restart lands in; retry briefly instead of failing outright.
+    bool bound = false;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      if (::bind(sock, it->ai_addr, static_cast<int>(it->ai_addrlen)) == 0) {
+        bound = true;
+        break;
+      }
+      if (WSAGetLastError() != WSAEADDRINUSE || attempt == 4) break;
+      ::Sleep(200);
+    }
+    if (bound && ::listen(sock, 128) == 0) {
       listener = asHandle(sock);
       break;
     }
