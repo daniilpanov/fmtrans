@@ -9,9 +9,25 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Debug)
 endif()
 
-add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+if(MSVC)
+  add_compile_options(/W4)
+else()
+  add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+endif()
 
 find_package(Threads REQUIRED)
+
+# Platform layer: exactly one implementation is compiled per OS; CMake
+# picks the file for the target platform, so no preprocessor constant is
+# needed to select it.
+if(WIN32)
+  add_library(fmtrans_platform-win OBJECT src/platform_win.cpp)
+  set(FMTRANS_PLATFORM_TARGET fmtrans_platform-win)
+else()
+  add_library(fmtrans_platform-unix OBJECT src/platform_unix.cpp)
+  set(FMTRANS_PLATFORM_TARGET fmtrans_platform-unix)
+endif()
+target_include_directories(${FMTRANS_PLATFORM_TARGET} PUBLIC include)
 
 add_library(fmtrans_core STATIC
   src/sha1.cpp
@@ -19,10 +35,10 @@ add_library(fmtrans_core STATIC
   src/core.cpp
   src/state.cpp
   src/daemon.cpp
-  src/platform.cpp
 )
 target_include_directories(fmtrans_core PUBLIC include third_party)
-target_link_libraries(fmtrans_core PUBLIC Threads::Threads)
+target_link_libraries(fmtrans_core PUBLIC Threads::Threads
+                                          ${FMTRANS_PLATFORM_TARGET})
 
 add_executable(fmtransd src/main_daemon.cpp)
 target_link_libraries(fmtransd PRIVATE fmtrans_core)

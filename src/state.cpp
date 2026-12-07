@@ -9,11 +9,6 @@
 #include <sstream>
 #include <thread>
 
-#if !defined(_WIN32)
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-
 namespace fmtrans {
 namespace fs = std::filesystem;
 
@@ -236,86 +231,48 @@ Bytes NodeState::readFile(const std::string& relative) const {
 
 void NodeState::readFileStream(const std::string& relative,
                                ByteWriter writer) const {
-#if defined(_WIN32)
-  throw Error("file streaming not implemented on Windows");
-#else
   const fs::path target = resolve(relative);
-  if (!fs::exists(target) || !fs::is_regular_file(target)) {
-    throw Error("not a file: " + relative);
-  }
-  const int fd = ::open(target.c_str(), O_RDONLY);
-  if (fd < 0) throw Error("cannot open file: " + relative);
-  Bytes chunk;
-  chunk.resize(65536);
-  while (true) {
-    chunk.resize(65536);
-    const ssize_t got = ::read(fd, chunk.data(), 65536);
-    if (got < 0) {
-      ::close(fd);
-      throw Error("read error: " + relative);
-    }
-    if (got == 0) break;
-    chunk.resize(static_cast<size_t>(got));
-    if (!writer(chunk)) {
-      ::close(fd);
-      throw Error("stream write failed: " + relative);
-    }
-  }
-  ::close(fd);
-#endif
+  const std::string error = platform::readFileStream(target.string(), writer);
+  if (!error.empty()) throw Error(error + ": " + relative);
 }
 
 void NodeState::writeFile(const std::string& relative,
                           ByteReader reader) {
-#if defined(_WIN32)
-  throw Error("file streaming not implemented on Windows");
-#else
   const fs::path target = resolve(relative);
-  fs::create_directories(target.parent_path());
-  const int fd = ::open(target.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  if (fd < 0) throw Error("cannot open file: " + relative);
-  Bytes chunk;
-  chunk.resize(65536);
-  while (true) {
-    chunk.clear();
-    const size_t got = reader(chunk, 65536);
-    if (got == 0) break;
-    chunk.resize(got);
-    ssize_t written = ::write(fd, chunk.data(), chunk.size());
-    if (written < 0 || static_cast<size_t>(written) < chunk.size()) {
-      ::close(fd);
-      throw Error("write failed: " + relative);
-    }
-  }
-  ::close(fd);
-#endif
+  const std::string error = platform::writeFile(target.string(), reader);
+  if (!error.empty()) throw Error(error + ": " + relative);
 }
 
 void NodeState::setCallbackInProgress(bool v) {
   callbackInProgress_.store(v);
 }
 
-void NodeState::subscribe(int fd) {
+void NodeState::subscribe(platform::SocketHandle fd) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   subscribers_.push_back(fd);
 }
 
-void NodeState::unsubscribe(int fd) {
+void NodeState::unsubscribe(platform::SocketHandle fd) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   subscribers_.erase(std::remove(subscribers_.begin(), subscribers_.end(), fd),
                      subscribers_.end());
 }
 
 void NodeState::broadcast(const json& event) {
-  std::vector<int> targets;
-  {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
-    targets = subscribers_;
-  }
   const std::string payload = event.dump();
-  for (int fd : targets) {
-    if (::fcntl(fd, F_GETFD) == -1) continue;
-    net::ws::sendText(fd, payload);
+  // Send while holding the lock: a subscriber's fd is closed only after
+  // unsubscribe() runs, and that takes the same lock, so the descriptor
+  // cannot be closed or reused under a send in flight. Sends are bounded
+  // by the per-subscriber send timeout set in handleWs.
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  for (auto it = subscribers_.begin(); it != subscribers_.end();) {
+    // A failed send means the peer is gone: drop the subscriber instead of
+    // probing the descriptor with fcntl (not portable to Windows).
+    if (net::ws::sendText(*it, payload)) {
+      ++it;
+    } else {
+      it = subscribers_.erase(it);
+    }
   }
 }
 
