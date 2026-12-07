@@ -251,10 +251,14 @@ bool isDaemonProcess(int pid) {
   if (pid <= 0) return false;
   if (::kill(pid, 0) != 0) return false;
   const std::string cmdline = platform::processCmdline(pid);
-  if (cmdline.empty()) return true;
-  // The background daemon keeps the CLI command line ("fmtrans daemon start ...").
-  return cmdline.find("fmtrans") != std::string::npos &&
-         cmdline.find("daemon") != std::string::npos;
+  // /proc/<pid>/cmdline is NUL-separated argv; match only argv[0]'s file
+  // name. An empty cmdline means we cannot tell (e.g. a kernel thread the
+  // stale pid file was reused for) — never assume it is the daemon.
+  const std::string argv0 = cmdline.substr(0, cmdline.find('\0'));
+  if (argv0.empty()) return false;
+  const std::string base =
+      argv0.substr(argv0.find_last_of('/') + 1);
+  return base == "fmtrans" || base == "fmtransd";
 #endif
 }
 
