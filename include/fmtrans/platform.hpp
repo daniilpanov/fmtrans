@@ -69,9 +69,8 @@ struct SpawnResult {
 // Spawns `exe` with `args` detached from the terminal (own session on
 // POSIX, DETACHED_PROCESS on Windows). stdin/stderr go to /dev/null;
 // stdout is a pipe that the parent reads until it sees a line containing
-// `readyMarker` (then closes it) or the child exits / the timeout hits.
-// An empty `readyMarker` skips the wait entirely — only valid when the
-// child never writes to stdout. `ready` reports whether the marker appeared
+// the non-empty `readyMarker` (then closes it) or the child exits / the
+// timeout hits. `ready` reports whether the marker appeared
 // in time and `output` holds everything captured (for error messages).
 // Returns the child pid (<= 0 on spawn failure).
 SpawnResult spawnDaemon(const std::string& exe,

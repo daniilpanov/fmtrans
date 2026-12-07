@@ -236,6 +236,9 @@ SpawnResult spawnDaemon(const std::string& exe,
   SpawnResult result;
   int pipeFd[2];
   if (::pipe(pipeFd) != 0) return result;
+  // Keep both ends out of unrelated children spawned later on.
+  ::fcntl(pipeFd[0], F_SETFD, FD_CLOEXEC);
+  ::fcntl(pipeFd[1], F_SETFD, FD_CLOEXEC);
   const pid_t pid = ::fork();
   if (pid < 0) {
     ::close(pipeFd[0]);
@@ -246,12 +249,17 @@ SpawnResult spawnDaemon(const std::string& exe,
     // Child: own session, stdin/stderr to /dev/null, stdout captured
     // by the parent until the ready marker is seen.
     ::close(pipeFd[0]);
-    ::setsid();
-    const int devnull = ::open("/dev/null", O_RDWR);
-    ::dup2(devnull, STDIN_FILENO);
-    ::dup2(pipeFd[1], STDOUT_FILENO);
-    ::dup2(devnull, STDERR_FILENO);
-    ::close(devnull);
+    if (::setsid() < 0) _exit(127);
+    const int devnull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (devnull < 0) _exit(127);
+    if (::dup2(devnull, STDIN_FILENO) < 0 ||
+        ::dup2(pipeFd[1], STDOUT_FILENO) < 0 ||
+        ::dup2(devnull, STDERR_FILENO) < 0) {
+      _exit(127);
+    }
+    // A no-op dup2 leaves the source fd equal to a std descriptor, so
+    // closing it would close the descriptor we just wired up.
+    if (devnull != STDIN_FILENO && devnull != STDERR_FILENO) ::close(devnull);
     if (pipeFd[1] != STDOUT_FILENO) ::close(pipeFd[1]);
     std::vector<char*> argv;
     argv.push_back(const_cast<char*>(exe.c_str()));
@@ -264,12 +272,6 @@ SpawnResult spawnDaemon(const std::string& exe,
   }
   ::close(pipeFd[1]);
   result.pid = pid;
-  if (readyMarker.empty()) {
-    // No readiness contract: the caller decides what to do next.
-    ::close(pipeFd[0]);
-    result.ready = true;
-    return result;
-  }
   const auto deadline =
       std::chrono::steady_clock::now() +
       std::chrono::milliseconds(readyTimeoutMs > 0 ? readyTimeoutMs : 5000);
