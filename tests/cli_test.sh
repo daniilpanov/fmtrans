@@ -7,7 +7,9 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/fmtrans-cli-XXXXXX")"
 trap 'for h in "$ROOT"/a "$ROOT"/b "$ROOT"/c "$ROOT"/d; do FMTRANS_HOME="$h" "$CLI" daemon stop >/dev/null 2>&1 || true; done; rm -rf "$ROOT"' EXIT
 
 free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+  PY=python3
+  command -v python3 >/dev/null 2>&1 || PY=python
+  "$PY" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
 }
 
 PA="$(free_port)"; PB="$(free_port)"; PC="$(free_port)"; PD="$(free_port)"

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -147,6 +148,22 @@ std::string homeDir();
 LocalConfig loadLocalConfig();
 void saveLocalConfig(const LocalConfig& config);
 std::string makeId();
+
+// Thread-safe UTC time conversion: POSIX gmtime_r / Windows gmtime_s
+// (argument order differs). std::gmtime is deliberately not used — it writes
+// into a shared static buffer and the daemon formats timestamps from
+// multiple request threads.
+inline std::tm gmtimeUtc(std::time_t time) {
+  std::tm result{};
+#ifdef _WIN32
+  // Fails on out-of-range times; result stays zeroed instead of garbage.
+  if (gmtime_s(&result, &time) != 0) return {};
+#else
+  gmtime_r(&time, &result);
+#endif
+  return result;
+}
+
 std::string nowIso();
 
 }  // namespace fmtrans

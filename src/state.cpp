@@ -200,9 +200,7 @@ std::vector<FileEntry> NodeState::browse(const std::string& relative) const {
       const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
                                modified.time_since_epoch())
                                .count();
-      std::time_t time = static_cast<std::time_t>(seconds);
-      std::tm tm{};
-      gmtime_r(&time, &tm);
+      const std::tm tm = gmtimeUtc(static_cast<std::time_t>(seconds));
       char buffer[32];
       std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tm);
       entry.mtime = buffer;
