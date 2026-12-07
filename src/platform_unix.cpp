@@ -20,6 +20,12 @@
 #include <fstream>
 #include <system_error>
 
+// Only sendAll needs it (to suppress SIGPIPE); recv never raises SIGPIPE,
+// and on platforms where the macro is absent it degrades to flag 0.
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 namespace fmtrans::platform {
 
 bool setFilePermissions(const std::string& path, int mode) {
@@ -187,7 +193,7 @@ bool recvSome(SocketHandle fd, Bytes& out, size_t maxBytes) {
   while (true) {
     const ssize_t got =
         ::recv(static_cast<int>(fd), reinterpret_cast<char*>(buffer.data()),
-               buffer.size(), MSG_NOSIGNAL);
+               buffer.size(), 0);
     if (got > 0) {
       out.insert(out.end(), buffer.begin(), buffer.begin() + got);
       return true;
@@ -310,7 +316,9 @@ std::string processCmdline(pid_t pid) {
 std::string siblingExecutable(const std::string& name) {
   char buffer[4096];
   const ssize_t got = ::readlink("/proc/self/exe", buffer, sizeof(buffer));
-  if (got <= 0) return name;  // unknown location: fall back to PATH
+  // A full buffer means readlink truncated the path (it does not
+  // NUL-terminate), so it is unusable: fall back to a PATH lookup.
+  if (got <= 0 || static_cast<size_t>(got) >= sizeof(buffer)) return name;
   const std::string self(buffer, static_cast<size_t>(got));
   const size_t slash = self.rfind('/');
   if (slash == std::string::npos) return name;
