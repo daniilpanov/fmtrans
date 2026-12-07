@@ -308,6 +308,13 @@ bool setTimeouts(SocketHandle fd, int timeoutMs) {
                       reinterpret_cast<const char*>(&ms), sizeof(ms)) == 0;
 }
 
+bool setSendTimeout(SocketHandle fd, int timeoutMs) {
+  if (fd == kInvalidSocket) return false;
+  const DWORD ms = static_cast<DWORD>(timeoutMs);
+  return ::setsockopt(asSocket(fd), SOL_SOCKET, SO_SNDTIMEO,
+                      reinterpret_cast<const char*>(&ms), sizeof(ms)) == 0;
+}
+
 bool shutdown(SocketHandle fd) {
   if (fd == kInvalidSocket) return false;
   return ::shutdown(asSocket(fd), SD_BOTH) == 0;
