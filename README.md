@@ -36,6 +36,10 @@ ctest --test-dir build --output-on-failure
 ./build/fmtrans daemon stop
 ```
 
+`daemon start` запускает отдельный бинарь `fmtransd`, который должен лежать
+рядом с `fmtrans` (в той же директории сборки) — иначе команда завершится
+с сообщением «fmtransd не найден рядом с fmtrans».
+
 Настройки хранятся в `$FMTRANS_HOME` (по умолчанию `~/.fmtrans`):
 `local.conf` (host/port/name/root), `state.json` (пиры и сообщения),
 `data/` (файлы), `daemon.pid`. Файлы конфигурации сохраняются с правами `0600`,

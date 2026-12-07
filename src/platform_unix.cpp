@@ -250,6 +250,9 @@ SpawnResult spawnDaemon(const std::string& exe,
     // by the parent until the ready marker is seen.
     ::close(pipeFd[0]);
     if (::setsid() < 0) _exit(127);
+    // The parent closes the stdout pipe right after the ready line; a
+    // later write would otherwise raise SIGPIPE and kill the daemon.
+    ::signal(SIGPIPE, SIG_IGN);
     const int devnull = ::open("/dev/null", O_RDWR | O_CLOEXEC);
     if (devnull < 0) _exit(127);
     if (::dup2(devnull, STDIN_FILENO) < 0 ||
@@ -267,7 +270,8 @@ SpawnResult spawnDaemon(const std::string& exe,
       argv.push_back(const_cast<char*>(arg.c_str()));
     }
     argv.push_back(nullptr);
-    ::execv(exe.c_str(), argv.data());
+    // execvp: fall back to PATH search when `exe` has no directory part.
+    ::execvp(exe.c_str(), argv.data());
     _exit(127);  // exec failed
   }
   ::close(pipeFd[1]);

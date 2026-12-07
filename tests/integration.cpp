@@ -1,21 +1,17 @@
 #include "fmtrans/args.hpp"
 #include "fmtrans/core.hpp"
 #include "fmtrans/net.hpp"
+#include "fmtrans/platform.hpp"
+#include "support.hpp"
 
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <signal.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
+#include <chrono>
 #include <cstdlib>
-#include <stdlib.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <system_error>
+#include <thread>
 
 using namespace fmtrans;
 
@@ -42,25 +38,18 @@ int failures = 0;
   } while (false)
 
 uint16_t freePort() {
-  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  address.sin_port = 0;
-  ::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
-  socklen_t len = sizeof(address);
-  ::getsockname(fd, reinterpret_cast<sockaddr*>(&address), &len);
-  const auto port = ntohs(address.sin_port);
-  ::close(fd);
-  return port;
+  return platform::freePort();
+}
+
+void sleepMs(int ms) {
+  std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
 std::string tempHome(const std::string& tag) {
-  const char* tmp = std::getenv("TMPDIR");
-  const std::string base = (tmp && *tmp) ? std::string(tmp) : std::string("/tmp");
-  std::string pattern = base + "/fmtrans-test-XXXXXX";
-  if (mkdtemp(pattern.data()) == nullptr) throw Error("cannot create temp directory");
-  return pattern + "/" + tag;
+  const std::string dir =
+      platform::makeTempDir();
+  if (dir.empty()) throw Error("cannot create temp directory");
+  return dir + "/" + tag;
 }
 
 class DaemonProc {
@@ -75,26 +64,37 @@ class DaemonProc {
   DaemonProc& operator=(const DaemonProc&) = delete;
 
   bool start() {
-    pid_ = fork();
-    if (pid_ == 0) {
-      setenv("FMTRANS_HOME", home_.c_str(), 1);
-      const int devnull = ::open("/dev/null", O_WRONLY);
-      ::dup2(devnull, STDOUT_FILENO);
-      ::dup2(devnull, STDERR_FILENO);
-      ::close(devnull);
+    // On POSIX spawnDaemon forks this process; on Windows CreateProcess
+    // inherits our environment block — either way the child sees what the
+    // parent has, so FMTRANS_HOME must be set right before the spawn. The
+    // test process itself never reads FMTRANS_HOME (only the daemon does),
+    // so we only restore a pre-existing non-empty value.
+    for (int attempt = 0; attempt < 3; ++attempt) {
+      const std::string previousHome = platform::getEnv("FMTRANS_HOME");
+      platform::setEnv("FMTRANS_HOME", home_);
       const std::string root = home_ + "/data";
-      execl(FMTRANSD_PATH, "fmtransd", "--port", std::to_string(port_).c_str(),
-            "--name", name_.c_str(),
-            "--root", root.c_str(), static_cast<char*>(nullptr));
-      _exit(1);
+      const auto spawned = platform::spawnDaemon(
+          FMTRANSD_PATH,
+          {"--port", std::to_string(port_), "--name", name_, "--root", root},
+          "listening on", 5000);
+      if (!previousHome.empty()) platform::setEnv("FMTRANS_HOME", previousHome);
+      if (spawned.pid <= 0) return false;
+      if (spawned.ready) {
+        pid_ = spawned.pid;
+        return true;
+      }
+      // Reap the child so a failed bind (port busy) leaves no zombie.
+      platform::stop(spawned.pid);
+      // freePort() releases the port before the daemon binds it, so
+      // someone else may have grabbed it in between; retry elsewhere.
+      port_ = freePort();
     }
-    return pid_ > 0;
+    return false;
   }
 
   void stop() {
     if (pid_ > 0) {
-      ::kill(pid_, SIGTERM);
-      ::waitpid(pid_, nullptr, 0);
+      platform::stop(pid_);
       pid_ = 0;
     }
   }
@@ -105,7 +105,7 @@ class DaemonProc {
         client().info();
         return true;
       } catch (const std::exception&) {
-        ::usleep(50000);
+        sleepMs(50);
       }
     }
     return false;
@@ -213,16 +213,21 @@ void testBrowseAndFiles() {
   CHECK_THROWS(node.client().browse("../../etc"));
   CHECK_THROWS(node.client().writeFile("/etc/escape.txt", toBytes("bad")));
 
-  // A symlink inside root must not allow reading outside of it.
+  // A symlink inside root must not allow reading outside of it. Creating
+  // symlinks may be denied (Windows without developer mode) — skip the
+  // check in that case, the rest of the test still applies.
   const fs::path outside = fs::temp_directory_path() / "fmtrans-outside.txt";
   {
     std::ofstream output(outside);
     output << "secret";
   }
   const fs::path link = fs::path(node.root()) / "link";
-  ::symlink(outside.c_str(), link.c_str());
-  CHECK_THROWS(node.client().readFile("link/fmtrans-outside.txt"));
-  ::unlink(link.c_str());
+  std::error_code symlinkEc;
+  fs::create_symlink(outside, link, symlinkEc);
+  if (!symlinkEc) {
+    CHECK_THROWS(node.client().readFile("link/fmtrans-outside.txt"));
+    fs::remove(link);
+  }
   fs::remove(outside);
   std::cout << "  browse and files ok\n";
 }
@@ -639,9 +644,10 @@ void testStartupPrunesUnreachablePeers() {
     // Перезапускаем A — при старте должен обнаружить, что B недоступен,
     // и удалить его из списка.
     a.stop();
-    // Задержка, чтобы старый процесс полностью освободил порт.
-    ::usleep(1000000);
-    a.start();
+    // Старый процесс может ещё удерживать порт, когда stop() вернулся:
+    // start() сам повторяет попытку на свежем порте вместо фиксированной
+    // задержки.
+    CHECK(a.start());
     CHECK(a.waitReady());
 
     bool pruned = true;
@@ -680,7 +686,7 @@ void testReconnectSameDeviceAfterRestart() {
 
   // Останавливаем b.
   b.stop();
-  ::usleep(500000);
+  sleepMs(500);
 
   // Перезапускаем b с тем же именем и портом.
   b.start();
@@ -736,7 +742,7 @@ void testBidirectionalConnectAfterRestart() {
   // Останавливаем оба демона.
   a.stop();
   b.stop();
-  ::usleep(500000);
+  sleepMs(500);
 
   // Запускаем А первым — Б недоступен, поэтому Б будет удалён из пиров А при pruning'е.
   CHECK(a.start());
@@ -748,7 +754,7 @@ void testBidirectionalConnectAfterRestart() {
   CHECK(b.waitReady());
 
   // Даём время на обратный addPeer при старте Б.
-  ::usleep(500000);
+  sleepMs(500);
 
   // У обоих должен быть другой в списке пиров (связь восстановлена двусторонне).
   CHECK(containsPeer(a.client().peers(), b.info().id));
@@ -872,7 +878,12 @@ void testBrowseInaccessibleDirectory() {
   node.client().writeFile("readable.txt", toBytes("hello"));
   const fs::path unreadableDir = fs::path(node.root()) / "unreadable";
   fs::create_directories(unreadableDir);
-  ::chmod(unreadableDir.c_str(), 0000);
+  // POSIX: chmod 0000 makes the directory unreadable for the daemon.
+  // std::filesystem::permissions cannot confer that on Windows, so the
+  // test there only verifies browse still works with a present
+  // subdirectory.
+  std::error_code permEc;
+  fs::permissions(unreadableDir, fs::perms::none, permEc);
 
   bool threw = false;
   std::vector<FileEntry> entries;
@@ -889,7 +900,7 @@ void testBrowseInaccessibleDirectory() {
   }
   CHECK(foundReadable);
 
-  ::chmod(unreadableDir.c_str(), 0755);
+  fs::permissions(unreadableDir, fs::perms::owner_all, permEc);
   fs::remove_all(unreadableDir);
   std::cout << "  browse inaccessible directory ok\n";
 }
