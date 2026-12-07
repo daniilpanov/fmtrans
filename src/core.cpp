@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <random>
 #include <sstream>
+#include <thread>
 
 namespace fmtrans {
 namespace {
@@ -133,9 +134,27 @@ void saveLocalConfig(const LocalConfig& config) {
   {
     std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
     output << value.dump(2);
+    if (!output.good()) {
+      std::error_code ec;
+      std::filesystem::remove(temporary, ec);
+      throw Error("cannot write " + temporary);
+    }
   }
   platform::setFilePermissions(temporary, 0600);
-  std::filesystem::rename(temporary, path);
+  // On Windows rename over an existing file fails with a sharing violation
+  // while another process has it open (e.g. `fmtrans status` reading
+  // local.conf) — retry briefly instead of failing the caller.
+  std::error_code ec;
+  std::filesystem::rename(temporary, path, ec);
+  for (int attempt = 0; attempt < 10 && ec; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::filesystem::rename(temporary, path, ec);
+  }
+  if (ec) {
+    std::error_code cleanup;
+    std::filesystem::remove(temporary, cleanup);
+    throw Error("cannot replace " + path + ": " + ec.message());
+  }
 }
 
 std::string makeId() {

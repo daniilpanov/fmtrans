@@ -7,6 +7,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 #if !defined(_WIN32)
 #include <fcntl.h>
@@ -63,9 +64,26 @@ void NodeState::save() const {
   {
     std::ofstream output(temporary, std::ios::trunc);
     output << value.dump(2);
+    if (!output.good()) {
+      std::error_code ec;
+      fs::remove(temporary, ec);
+      throw Error("cannot write " + temporary);
+    }
   }
   platform::setFilePermissions(temporary, 0600);
-  fs::rename(temporary, path);
+  // Windows: rename over an open file fails with a sharing violation —
+  // retry briefly rather than dropping the state update.
+  std::error_code ec;
+  fs::rename(temporary, path, ec);
+  for (int attempt = 0; attempt < 10 && ec; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    fs::rename(temporary, path, ec);
+  }
+  if (ec) {
+    std::error_code cleanup;
+    fs::remove(temporary, cleanup);
+    throw Error("cannot replace " + path + ": " + ec.message());
+  }
 }
 
 std::vector<Peer> NodeState::peers() const {
