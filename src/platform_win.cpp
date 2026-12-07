@@ -10,7 +10,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-// Vista+ APIs (QueryFullProcessImageNameA): set before any Windows header
+// Vista+ APIs (QueryFullProcessImageNameW): set before any Windows header
 // so toolchain defaults do not win.
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
@@ -55,6 +55,38 @@ WinsockLifetime& winsock() {
 SOCKET asSocket(SocketHandle handle) { return static_cast<SOCKET>(handle); }
 
 SocketHandle asHandle(SOCKET socket) { return static_cast<SocketHandle>(socket); }
+
+// fmtrans passes UTF-8 std::strings everywhere; the *W APIs want UTF-16.
+// An empty result means conversion failed (invalid UTF-8 or out of memory).
+std::wstring toWide(const std::string& text) {
+  if (text.empty()) return std::wstring();
+  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                           static_cast<int>(text.size()),
+                                           nullptr, 0);
+  if (needed <= 0) return std::wstring();
+  std::wstring wide(static_cast<size_t>(needed), L'\0');
+  if (::MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                            static_cast<int>(text.size()), wide.data(),
+                            needed) != needed) {
+    return std::wstring();
+  }
+  return wide;
+}
+
+std::string fromWide(const std::wstring& wide) {
+  if (wide.empty()) return std::string();
+  const int needed = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                           static_cast<int>(wide.size()),
+                                           nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return std::string();
+  std::string text(static_cast<size_t>(needed), '\0');
+  if (::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                            static_cast<int>(wide.size()), text.data(), needed,
+                            nullptr, nullptr) != needed) {
+    return std::string();
+  }
+  return text;
+}
 
 // Windows takes a single command-line string: quote so paths with spaces
 // survive CommandLineToArgvW parsing (backslashes only escape quotes).
@@ -340,7 +372,7 @@ SpawnResult spawnDaemon(const std::string& exe,
   if (!::CreatePipe(&pipeRead, &pipeWrite, &inherit, 0)) return result;
   // The read end stays parent-only: it must not leak into the child.
   ::SetHandleInformation(pipeRead, HANDLE_FLAG_INHERIT, 0);
-  HANDLE nullHandle = ::CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE,
+  HANDLE nullHandle = ::CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
                                     FILE_SHARE_READ | FILE_SHARE_WRITE,
                                     &inherit, OPEN_EXISTING, 0, nullptr);
   if (nullHandle == INVALID_HANDLE_VALUE) {
@@ -352,8 +384,15 @@ SpawnResult spawnDaemon(const std::string& exe,
   // Single command-line string; quoteArg keeps paths with spaces intact.
   std::string commandLine = quoteArg(exe);
   for (const std::string& arg : args) commandLine += " " + quoteArg(arg);
-  std::vector<char> mutableCmd(commandLine.begin(), commandLine.end());
-  mutableCmd.push_back('\0');
+  const std::wstring wideCmd = toWide(commandLine);
+  if (wideCmd.empty()) {  // conversion failed: abort like a pipe failure
+    ::CloseHandle(pipeRead);
+    ::CloseHandle(pipeWrite);
+    ::CloseHandle(nullHandle);
+    return result;
+  }
+  std::vector<wchar_t> mutableCmd(wideCmd.begin(), wideCmd.end());
+  mutableCmd.push_back(L'\0');
 
   // Restrict handle inheritance to exactly the two handles the child
   // needs. bInheritHandles=TRUE alone would copy EVERY inheritable handle
@@ -383,7 +422,7 @@ SpawnResult spawnDaemon(const std::string& exe,
                         nullptr) != 0;
   }
 
-  STARTUPINFOEXA startup{};
+  STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   startup.StartupInfo.hStdInput = nullHandle;
@@ -397,7 +436,7 @@ SpawnResult spawnDaemon(const std::string& exe,
   // (never a silent fall-back to inherit-everything).
   const BOOL created =
       inheritListOk &&
-      ::CreateProcessA(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
+      ::CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
                        EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS,
                        nullptr, nullptr, &startup.StartupInfo, &process);
   if (listInitialized) ::DeleteProcThreadAttributeList(attrList);
@@ -482,22 +521,22 @@ std::string processCmdline(pid_t pid) {
   if (!process) return "";
   // Windows exposes no /proc cmdline; the image path identifies the
   // binary, which is all callers check for ("fmtransd").
-  char buffer[4096];
-  DWORD size = static_cast<DWORD>(sizeof(buffer));
+  wchar_t buffer[4096];
+  DWORD size = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
   std::string path;
-  if (::QueryFullProcessImageNameA(process, 0, buffer, &size)) {
-    path.assign(buffer, size);
+  if (::QueryFullProcessImageNameW(process, 0, buffer, &size)) {
+    path = fromWide(std::wstring(buffer, size));
   }
   ::CloseHandle(process);
   return path;
 }
 
 std::string siblingExecutable(const std::string& name) {
-  char buffer[4096];
-  const DWORD got = ::GetModuleFileNameA(
-      nullptr, buffer, static_cast<DWORD>(sizeof(buffer)));
-  if (got == 0 || got >= sizeof(buffer)) return name;
-  const std::string self(buffer, got);
+  wchar_t buffer[4096];
+  const DWORD got = ::GetModuleFileNameW(
+      nullptr, buffer, static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
+  if (got == 0 || got >= sizeof(buffer) / sizeof(buffer[0])) return name;
+  const std::string self = fromWide(std::wstring(buffer, got));
   const size_t slash = self.rfind('\\');
   const std::string directory =
       slash == std::string::npos ? std::string() : self.substr(0, slash + 1);
@@ -513,31 +552,37 @@ std::string siblingExecutable(const std::string& name) {
 }
 
 bool setEnv(const std::string& key, const std::string& value) {
-  return ::SetEnvironmentVariableA(key.c_str(), value.c_str()) != 0;
+  const std::wstring wideKey = toWide(key);
+  const std::wstring wideValue = toWide(value);
+  if (wideKey.empty() || (wideValue.empty() && !value.empty())) return false;
+  return ::SetEnvironmentVariableW(wideKey.c_str(), wideValue.c_str()) != 0;
 }
 
 std::string getEnv(const std::string& key) {
-  const DWORD needed = ::GetEnvironmentVariableA(key.c_str(), nullptr, 0);
+  const std::wstring wideKey = toWide(key);
+  if (wideKey.empty()) return "";
+  const DWORD needed = ::GetEnvironmentVariableW(wideKey.c_str(), nullptr, 0);
   if (needed == 0) return "";  // unset
-  std::string value(needed, '\0');
+  std::wstring value(needed, L'\0');
   const DWORD written =
-      ::GetEnvironmentVariableA(key.c_str(), value.data(), needed);
+      ::GetEnvironmentVariableW(wideKey.c_str(), value.data(), needed);
   if (written == 0 || written >= needed) return "";
   value.resize(written);
-  return value;
+  return fromWide(value);
 }
 
 std::string makeTempDir() {
-  char base[MAX_PATH + 1] = {};
-  const DWORD got = ::GetTempPathA(static_cast<DWORD>(sizeof(base)), base);
-  if (got == 0 || got >= sizeof(base)) return "";
-  char name[MAX_PATH + 1] = {};
+  constexpr DWORD kCapacity = MAX_PATH + 1;
+  wchar_t base[kCapacity] = {};
+  const DWORD got = ::GetTempPathW(kCapacity, base);
+  if (got == 0 || got >= kCapacity) return "";
+  wchar_t name[kCapacity] = {};
   // Creates a unique 0-byte file; steal its name for the directory.
-  if (::GetTempFileNameA(base, "fm", 0, name) == 0) return "";
-  ::DeleteFileA(name);
+  if (::GetTempFileNameW(base, L"fm", 0, name) == 0) return "";
+  ::DeleteFileW(name);
   std::error_code ec;
   if (!std::filesystem::create_directory(name, ec)) return "";
-  return name;
+  return fromWide(std::wstring(name));
 }
 
 uint16_t freePort() {
