@@ -160,8 +160,11 @@ void Daemon::handleWs(platform::SocketHandle fd, const net::HttpRequest& request
       "Sec-WebSocket-Accept: " +
       net::ws::acceptKey(key) + "\r\n\r\n";
   if (!socket.sendAll(handshake)) return;
-  // Keep the live stream open while the client is idle.
+  // Keep the live stream open while the client is idle (recv), but bound
+  // sends so a stalled subscriber cannot wedge broadcast — and the state
+  // mutex it holds — forever.
   socket.setTimeouts(0);
+  platform::setSendTimeout(fd, 5000);
 
   Bytes buffer = request.extra;
   state_.subscribe(fd);

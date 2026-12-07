@@ -259,16 +259,20 @@ void NodeState::unsubscribe(platform::SocketHandle fd) {
 }
 
 void NodeState::broadcast(const json& event) {
-  std::vector<platform::SocketHandle> targets;
-  {
-    std::lock_guard<std::recursive_mutex> lock(mutex_);
-    targets = subscribers_;
-  }
   const std::string payload = event.dump();
-  for (platform::SocketHandle fd : targets) {
+  // Send while holding the lock: a subscriber's fd is closed only after
+  // unsubscribe() runs, and that takes the same lock, so the descriptor
+  // cannot be closed or reused under a send in flight. Sends are bounded
+  // by the per-subscriber send timeout set in handleWs.
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  for (auto it = subscribers_.begin(); it != subscribers_.end();) {
     // A failed send means the peer is gone: drop the subscriber instead of
     // probing the descriptor with fcntl (not portable to Windows).
-    if (!net::ws::sendText(fd, payload)) unsubscribe(fd);
+    if (net::ws::sendText(*it, payload)) {
+      ++it;
+    } else {
+      it = subscribers_.erase(it);
+    }
   }
 }
 

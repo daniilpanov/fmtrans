@@ -50,6 +50,8 @@ bool sendAll(SocketHandle fd, const Bytes& data);
 bool recvSome(SocketHandle fd, Bytes& out, size_t maxBytes);
 
 bool setTimeouts(SocketHandle fd, int timeoutMs);
+// Bounds only the send side (SO_SNDTIMEO); recv timeouts stay untouched.
+bool setSendTimeout(SocketHandle fd, int timeoutMs);
 bool shutdown(SocketHandle fd);
 bool close(SocketHandle fd);
 

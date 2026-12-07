@@ -210,6 +210,13 @@ bool setTimeouts(SocketHandle fd, int timeoutMs) {
                       sizeof(tv)) == 0;
 }
 
+bool setSendTimeout(SocketHandle fd, int timeoutMs) {
+  if (fd == kInvalidSocket) return false;
+  timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+  return ::setsockopt(static_cast<int>(fd), SOL_SOCKET, SO_SNDTIMEO, &tv,
+                      sizeof(tv)) == 0;
+}
+
 bool shutdown(SocketHandle fd) {
   if (fd == kInvalidSocket) return false;
   return ::shutdown(static_cast<int>(fd), SHUT_RDWR) == 0;
