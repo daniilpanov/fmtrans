@@ -1,6 +1,6 @@
 ﻿# CLI-level integration test: real daemon processes driven by the Russian CLI.
 # PowerShell port of tests/cli_test.sh (Windows PowerShell 5.1 compatible).
-param([string]$Cli = "./build/fmtrans")
+param([string]$Cli = "./build/fmtrans.exe")
 
 # The CLI prints UTF-8 Cyrillic; decode native output as UTF-8 (not ANSI).
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
