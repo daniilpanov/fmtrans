@@ -116,16 +116,6 @@ std::string quoteArg(const std::string& arg) {
 
 }  // namespace
 
-bool fileExists(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::exists(path, ec);
-}
-
-bool createDirectories(const std::string& path) {
-  std::error_code ec;
-  return std::filesystem::create_directories(path, ec);
-}
-
 bool setFilePermissions(const std::string& path, int mode) {
   // Windows has no POSIX permission bits: no-op, reported as success.
   (void)path;
