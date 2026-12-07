@@ -24,26 +24,6 @@
 #include <sstream>
 #include <thread>
 
-namespace fmtrans {
-
-namespace fs_byte_reader {
-
-ByteReader fromStream(std::istream& input) {
-  return [&input](Bytes& out, size_t maxBytes) -> size_t {
-    out.clear();
-    out.resize(maxBytes);
-    input.read(reinterpret_cast<char*>(out.data()),
-               static_cast<std::streamsize>(maxBytes));
-    const auto got = static_cast<size_t>(input.gcount());
-    out.resize(got);
-    return got;
-  };
-}
-
-}  // namespace fs_byte_reader
-
-}  // namespace fmtrans
-
 namespace fmtrans::net {
 namespace {
 
@@ -661,7 +641,7 @@ bool HttpServer::bind() {
 bool HttpServer::serve() {
   const Handler handler = handler_;
   const WsHandler wsHandler = wsHandler_;
-  while (!stop_) {
+  while (!stop_.load()) {
     sockaddr_in peer{};
     socklen_t peerLen = sizeof(peer);
     const int fd = ::accept(listenFd_, reinterpret_cast<sockaddr*>(&peer), &peerLen);
@@ -704,6 +684,14 @@ bool HttpServer::serve() {
       }
     }).detach();
   }
+  // Closing the listener here (not in stop()) keeps the fd owned by the
+  // thread that accept()s on it: another thread closing it mid-accept is an
+  // fd-reuse race. stop() only raises the flag; the 200 ms accept timeout
+  // makes the loop notice it promptly.
+  if (listenFd_ >= 0) {
+    ::close(listenFd_);
+    listenFd_ = -1;
+  }
   return true;
 }
 
@@ -713,12 +701,7 @@ bool HttpServer::start() {
 }
 
 void HttpServer::stop() {
-  stop_ = true;
-  if (listenFd_ >= 0) {
-    ::shutdown(listenFd_, SHUT_RDWR);
-    ::close(listenFd_);
-    listenFd_ = -1;
-  }
+  stop_.store(true);
 }
 
 namespace ws {
@@ -728,8 +711,6 @@ std::string acceptKey(const std::string& clientKey) {
 }
 
 void sendText(int fd, const std::string& text) { sendFrame(fd, 0x1, toBytes(text)); }
-
-void sendPing(int fd) { sendFrame(fd, 0x9, Bytes{}); }
 
 namespace {
 

@@ -68,7 +68,7 @@ net::HttpResponse Daemon::handle(const net::HttpRequest& request,
     }
 
     if (method == "POST" && path == "/api/v1/peers") {
-      if (request.body.empty() && request.bodyReader) {
+      if (request.body.empty()) {
         // Chunked body not supported for peer connect; require Content-Length.
         return error(400, "body required");
       }
@@ -184,6 +184,16 @@ bool Daemon::bind() {
   }
   saveLocalConfig(state_.config());
 
+  // The "listening on ..." line doubles as the startup-readiness marker for
+  // `fmtrans daemon start` (spawnDaemon waits for it on the child's stdout),
+  // so it must be printed only after the bind actually succeeded. Bind comes
+  // first: the peer-pruning probes below are blocking I/O (up to 2 s per
+  // unreachable peer) and must not push a healthy start past the caller's
+  // readiness deadline.
+  if (!server_.bind()) return false;
+  std::cout << "listening on " << state_.config().host << ":"
+            << state_.config().port << std::endl;
+
   // При старте проверяем всех известных пиров. Недоступные удаляем из списка,
   // чтобы они не мешали и не повторялись при следующем запуске.
   try {
@@ -241,9 +251,7 @@ bool Daemon::bind() {
     // Если что-то пошло не так при восстановлении связи, продолжаем с теми пирами, что есть.
   }
 
-  std::cout << "listening on " << state_.config().host << ":"
-            << state_.config().port << std::endl;
-  return server_.bind();
+  return true;
 }
 
 bool Daemon::serve() { return server_.serve(); }

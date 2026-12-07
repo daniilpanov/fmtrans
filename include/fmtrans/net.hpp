@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -30,11 +31,6 @@ using ByteWriter = std::function<bool(const Bytes& data)>;
 // Streaming producer for a response: fills `chunk` with the next block of data
 // and returns true, or returns false when the stream is exhausted/failed.
 using BodyProducer = std::function<bool(Bytes& chunk)>;
-
-namespace fs_byte_reader {
-// Reads from a std::istream (binary).
-ByteReader fromStream(std::istream& input);
-}  // namespace fs_byte_reader
 
 }  // namespace fmtrans
 
@@ -71,9 +67,6 @@ struct HttpRequest {
   std::map<std::string, std::string> headers;
   std::map<std::string, std::string> query;
   Bytes body;
-  // Optional streaming source for the request body. When set, the server reads
-  // the body from this reader instead of from `body`. Used for large uploads.
-  ByteReader bodyReader;
   // Bytes that arrived after the request body (e.g. an early WebSocket frame).
   Bytes extra;
   // Client address, used to keep sensitive fields for loopback callers only.
@@ -151,7 +144,8 @@ class HttpServer {
   Handler handler_;
   WsHandler wsHandler_;
   int listenFd_ = -1;
-  bool stop_ = false;
+  // Written by stop() on one thread, read by serve() on another.
+  std::atomic<bool> stop_{false};
 };
 
 namespace ws {
@@ -159,7 +153,6 @@ namespace ws {
 std::string acceptKey(const std::string& clientKey);
 
 void sendText(int fd, const std::string& text);
-void sendPing(int fd);
 
 struct Frame {
   int opcode = -1;

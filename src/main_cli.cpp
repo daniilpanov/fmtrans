@@ -15,6 +15,7 @@
 #endif
 
 #include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -251,10 +252,14 @@ bool isDaemonProcess(int pid) {
   if (pid <= 0) return false;
   if (::kill(pid, 0) != 0) return false;
   const std::string cmdline = platform::processCmdline(pid);
-  if (cmdline.empty()) return true;
-  // The background daemon keeps the CLI command line ("fmtrans daemon start ...").
-  return cmdline.find("fmtrans") != std::string::npos &&
-         cmdline.find("daemon") != std::string::npos;
+  // /proc/<pid>/cmdline is NUL-separated argv; match only argv[0]'s file
+  // name. An empty cmdline means we cannot tell (e.g. a kernel thread the
+  // stale pid file was reused for) — never assume it is the daemon.
+  const std::string argv0 = cmdline.substr(0, cmdline.find('\0'));
+  if (argv0.empty()) return false;
+  const std::string base =
+      argv0.substr(argv0.find_last_of('/') + 1);
+  return base == "fmtrans" || base == "fmtransd";
 #endif
 }
 
@@ -346,8 +351,22 @@ int main(int argc, char** argv) {
           std::cout << "Демон не запущен.\n";
           return 0;
         }
-        ::kill(pid, SIGTERM);
-        ::waitpid(pid, nullptr, 0);
+        // The daemon is not our child (it was started by an earlier CLI
+        // run), so waitpid cannot reap it — poll for exit instead, with the
+        // same 5 s cap the Windows path uses.
+        if (::kill(pid, SIGTERM) != 0) {
+          std::cerr << "Не удалось отправить SIGTERM демону (pid " << pid
+                    << "): " << std::strerror(errno) << ".\n";
+          return 1;
+        }
+        for (int waited = 0; waited < 5000; waited += 50) {
+          if (::kill(pid, 0) != 0) break;
+          ::usleep(50 * 1000);
+        }
+        if (::kill(pid, 0) == 0) {
+          std::cerr << "Демон (pid " << pid << ") не остановился за 5 секунд.\n";
+          return 1;
+        }
         ::unlink(pidPath().c_str());
         std::cout << "Демон остановлен.\n";
         return 0;
