@@ -1,9 +1,11 @@
 #pragma once
 
 // Cross-platform abstraction layer.
-// POSIX implementation: src/platform_unix.cpp
+// Linux/Android implementation: src/platform_unix.cpp — it relies on /proc
+// and MSG_NOSIGNAL, so other POSIX systems are not supported.
 // Windows implementation: src/platform_win.cpp (selected by CMake).
-// The public header never includes OS headers.
+// The only OS header this file needs is <sys/types.h> for pid_t; on Windows
+// pid_t is faked with a plain int typedef.
 
 #include <cstddef>
 #include <cstdint>
@@ -103,12 +105,12 @@ bool createSocketPair(SocketHandle& first, SocketHandle& second);
 
 // ---------- File operations ----------
 
-// Errors are returned as a short description ("", "not a file", "cannot open
-// file", ...) so callers can add their own context (e.g. the user-facing
-// relative path).
 // On Windows permission bits are not applicable: no-op, returns true.
 bool setFilePermissions(const std::string& path, int mode);
 
+// Errors are returned as a short description ("", "not a file", "cannot open
+// file", ...) so callers can add their own context (e.g. the user-facing
+// relative path).
 // Streams the file at `path` through `writer`. Returns an empty string on
 // success, otherwise a short error description.
 std::string readFileStream(const std::string& path, const ByteWriter& writer);
